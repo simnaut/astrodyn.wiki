@@ -7,8 +7,8 @@
 
 Prioritized gap list derived from [JEOD-Capability-Matrix](./JEOD-Capability-Matrix). Every
 non-`covered`, non-`derived`, non-`n/a` matrix row is reflected here. The
-matrix has 230 rows; 49 fall outside parity (23 partial + 26 not covered).
-This document sorts those 49 into three buckets:
+matrix has 230 rows; 48 fall outside parity (20 partial + 28 not covered).
+This document sorts those 48 into three buckets:
 
 1. **Release blockers** — capabilities a downstream mission crate could
    reasonably reach for and find missing or numerically wrong.
@@ -111,19 +111,20 @@ build `tier3_phobos_orbit` and `tier3_phobos_orbit_init`.
 
 **Issue title**: *Add Phobos mission scenarios (BCH.04, VRF.mars.02–03)*
 
-### B1.8 — INT.10–INT.12: Contact mechanics — no JEOD cross-validation
+### B1.8 — INT.12 / VRF.cn.02: SIM_ground_contact — `GroundFacet` geometry not ported
 
-**Gap**: Contact (point, line, ground) is ported but `SIM_contact` and
-`SIM_ground_contact` reference data has not been generated and compared.
-Our contact tests are analytical only. For a release where contact is
-advertised as supported, we need at least one JEOD-cross-validated test
-per contact type.
+**Gap**: Body-to-body contact (point/line) is fully covered with JEOD CSV
+cross-validation (5 `tier3_contact_*` tests over 8 RUNs). Ground contact
+is **not** covered: `tier3_contact_ground` exists but is `#[ignore]`d
+because it requires `GroundFacet` (sphere-vs-plane geometry coupled with
+central gravity), which is a separate geometry class not yet ported.
 
-**Close with**: regenerate `SIM_contact` references via Docker; add
-`tier3_sim_contact_pair_jeod`, `tier3_sim_contact_line_jeod`,
-`tier3_sim_ground_contact_jeod`.
+**Close with**: implement `GroundFacet` in
+`crates/jeod_interactions/src/contact.rs` (sphere-vs-plane
+intersection + Earth central gravity), unmark the test, and verify
+trajectory match against `SIM_ground_contact/RUN_contact_ground` CSV.
 
-**Issue title**: *Cross-validate contact mechanics against SIM_contact and SIM_ground_contact*
+**Issue title**: *Implement GroundFacet contact geometry (SIM_ground_contact parity)*
 
 ### B1.9 — DYN.18 / VRF.ba.03: SIM_ref_attach not ported
 
@@ -248,6 +249,20 @@ with a one-line rationale for accepting the divergence.
 - **DAT.07 — Moon LP150Q (Lunar Prospector 150)** — loader works; no
   trajectory test. GRAIL150 is the modern default.
 
+- **VRF.ba.01 — SIM_orbinit per-RUN coverage** — 5 of 46 JEOD RUNs are
+  CSV-validated via Docker; the other 41 are exercised analytically through
+  family invariants (energy/angular-momentum conservation,
+  Cartesian↔element round-trip). The 5 covered RUNs (ISS inertial,
+  STS inertial, ISS pfix, STS pfix, STS trans-state) are representative
+  across orbit-IC types. Closing the remaining 41 would require Docker
+  regeneration of all 46 CSVs and a corresponding Tier 3 per RUN.
+
+- **VRF.ba.04 — SIM_verif_attach_mass per-RUN coverage** — 8 of 21 JEOD
+  RUNs (RUN_01, 02, 03, 04, 10, 11, 101, 102) are covered. The 8 covered
+  RUNs span the basic attach geometries; the remaining 13 are advanced
+  attach/reattach permutations (e.g. 180° yaw, multi-stage chains) that
+  exercise the same code paths through different inputs.
+
 ### JEOD/Trick infrastructure replaced by Rust/Bevy idioms
 
 These 16 rows are explicitly `n/a` in the matrix with a documented Rust
@@ -282,8 +297,8 @@ this?" answer is yes:
 |--------|-------|--------|
 | 1 — Release blockers | 10 | Close before release, or record explicit accepted-divergence decision |
 | 2 — Doc/discoverability | 4 | Close in docs/recipes layer |
-| 3 — Nice-to-have / accepted | 35 | No action needed; documented above for future reference |
-| **Total** | **49** | |
+| 3 — Nice-to-have / accepted | 37 | No action needed; documented above for future reference |
+| **Total** | **51** | |
 
 Bucket 1 is the actionable list. Bucket 3 is the audit's record that
 we considered each gap and accepted it.

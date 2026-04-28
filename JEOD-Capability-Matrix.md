@@ -137,9 +137,9 @@ not file names. There are 311 distinct `tier3_*` functions across
 | INT.07 | SRP — Earth shadow (umbra/penumbra cylindrical/conical) | `radiation_pressure::SIM_2_SHADOW_CALC` + `earth_lighting/` | `crates/jeod_interactions/src/shadow.rs`, `earth_lighting.rs` | covered | `tier3_bevy_flat_plate_srp_with_shadow`, `tier3_bevy_shadow_2a_annular`, `tier3_bevy_shadow_2a_cooling`, `tier3_simulation_shadow_2a_annular`, `tier3_simulation_shadow_2a_cooling` | SIM_2_SHADOW_CALC + SIM_2A_SHADOW_CALC covered. |
 | INT.08 | SRP — thermal rider (absorbed → re-emitted re-radiation) | `thermal_rider/thermal_model_rider.cc` | `crates/jeod_interactions/src/thermal_rider.rs` | covered | `tier3_srp_rk4_thermal_differs_from_scheduled` | |
 | INT.09 | Gravity gradient torque (first-order tensor on extended body) | `interactions/gravity_torque/gravity_torque.cc` | `crates/jeod_interactions/src/gravity_torque.rs` | covered | `tier3_bevy_gravity_torque_sixdof`, `tier3_torque_simple_run01`, `tier3_torque_simple_run02`, `tier3_torque_simple_run03`, `tier3_torque_simple_run04`, `tier3_torque_simple_run05`, `tier3_torque_simple_run06` | |
-| INT.10 | Contact — point-pair contact (Hertzian) | `interactions/contact/point_contact_pair.cc` | `crates/jeod_interactions/src/contact.rs` | partial | `tier3_contact_point_off_center`, `tier3_contact_point_pair` | Tier 3 cross-validation against JEOD's `SIM_contact` not done; we exercise the model with our own analytical scenarios. |
-| INT.11 | Contact — line-pair contact | `contact/line_contact_pair.cc` | `crates/jeod_interactions/src/contact.rs` | partial | `tier3_contact_line_pair`, `tier3_contact_line_point`, `tier3_contact_line_side_to_side` | Same as INT.10. |
-| INT.12 | Contact — ground contact (terrain) | `contact::SIM_ground_contact` | `crates/jeod_interactions/src/contact.rs` (ground contact branch) | partial | `tier3_contact_ground` | No terrain elevation model; ground contact uses planar surface only. |
+| INT.10 | Contact — point-pair contact (Hertzian) | `interactions/contact/point_contact_pair.cc` | `crates/jeod_interactions/src/contact.rs` | covered | `tier3_contact_point_off_center`, `tier3_contact_point_pair` | Re-verified at commit 587e2e7: tests load JEOD CSVs, integrate at matching RK4 dt=0.01s, cross-validate trajectory + contact force/torque. |
+| INT.11 | Contact — line-pair contact | `contact/line_contact_pair.cc` | `crates/jeod_interactions/src/contact.rs` | covered | `tier3_contact_line_pair`, `tier3_contact_line_point`, `tier3_contact_line_side_to_side` | Same JEOD-CSV cross-validation as INT.10 across line-pair geometries. |
+| INT.12 | Contact — ground contact (terrain) | `contact::SIM_ground_contact` | `crates/jeod_interactions/src/contact.rs` (ground contact branch) | not covered | `tier3_contact_ground` (marked `#[ignore]`) | Re-verified at 587e2e7: test exists but is gated off; requires `GroundFacet` (sphere-vs-plane geometry) which is not yet ported. |
 | INT.13 | Contact — spring-pair interaction (damped spring between bodies) | `contact/spring_pair_interaction.cc` | not implemented | not covered | — | Niche; primarily for joint/cable models. |
 | INT.14 | Surface model — articulated facets (moving panels, e.g. solar arrays) | `surface_model::SIM_ARTICULATION` | not implemented | not covered | — | Static surfaces only. Limits modeling of antenna-pointing or solar-array tracking. |
 
@@ -208,8 +208,8 @@ RUNs are also expanded.
 | VRF.dyncomp.05 | RUN_3B | 8×8 spherical harmonics, ISS LEO | `tier3_bevy_run3b_3rd_body_sun`, `tier3_simulation_run3b_sh8x8` | covered |
 | VRF.dyncomp.06 | RUN_4 | Planetary ephemeris (3rd body Sun + Moon) | `tier3_bevy_run4_3rd_body_sun_moon`, `tier3_simulation_run4_3rd_body` | covered |
 | VRF.dyncomp.07 | RUN_5A | Atmosphere drag, solar minimum F10.7 | `tier3_bevy_met_run5a`, `tier3_simulation_met_run5a` | covered |
-| VRF.dyncomp.08 | RUN_5B | Atmosphere drag, solar mean F10.7 | `tier3_bevy_run5b_atmosphere_mean`, `tier3_simulation_run5b_atmosphere_mean` | derived |
-| VRF.dyncomp.09 | RUN_5C | Atmosphere drag, solar maximum F10.7 | `tier3_bevy_run5c_atmosphere_max`, `tier3_simulation_run5c_atmosphere_max` | derived |
+| VRF.dyncomp.08 | RUN_5B | Atmosphere drag, solar mean F10.7, elliptical | `tier3_bevy_run5b_atmosphere_mean`, `tier3_simulation_run5b_atmosphere_mean` | covered |
+| VRF.dyncomp.09 | RUN_5C | Atmosphere drag, solar maximum F10.7, elliptical | `tier3_bevy_run5c_atmosphere_max`, `tier3_simulation_run5c_atmosphere_max` | covered |
 | VRF.dyncomp.10 | RUN_6A | Drag + maneuver burn, baseline | `tier3_bevy_constant_density_drag_sixdof`, `tier3_simulation_run6a_const_density_drag` | derived |
 | VRF.dyncomp.11 | RUN_6B | Drag, scenario b | `tier3_bevy_drag_run6b`, `tier3_simulation_drag_run6b`, `tier3_simulation_drag_run6b_rotated`, `tier3_simulation_run6b_drag` | covered |
 | VRF.dyncomp.12 | RUN_6C | Drag, scenario c | not covered | not covered |
@@ -251,10 +251,10 @@ RUNs are also expanded.
 
 | ID | JEOD SIM | bevy_jeod Tier 3 | Status |
 |----|----------|------------------|--------|
-| VRF.ba.01 | SIM_orbinit | `tier3_orbinit_docker_run0001..0401` (5) + `tier3_orbinit_circular_leo` etc. (8 analytical) | covered |
+| VRF.ba.01 | SIM_orbinit | `tier3_orbinit_docker_run0001..0401` (5 of 46 RUNs CSV-validated) + `tier3_orbinit_circular_leo`, `_eccentric`, `_equatorial`, `_highly_eccentric`, `_hyperbolic`, `_near_parabolic`, `_polar`, `_retrograde` (8 analytical, no JEOD CSV) + 8 `_roundtrip_*` analytical | partial |
 | VRF.ba.02 | SIM_lvlh_init | exercised via LVLH derived state tests | partial |
 | VRF.ba.03 | SIM_ref_attach | — | not covered |
-| VRF.ba.04 | SIM_verif_attach_mass | `tier3_sim_attach_mass` | covered |
+| VRF.ba.04 | SIM_verif_attach_mass | `tier3_sim_attach_mass` covers 8 of 21 JEOD RUNs (RUN_01, 02, 03, 04, 10, 11, 101, 102) | partial |
 | VRF.ba.05 | SIM_verif_frame_switch | `tier3_apollo8_frame_switch`, `tier3_apollo8_eci_integ` | covered |
 | VRF.ds.01 | SIM_Euler | `tier3_simulation_euler*` (3) + Bevy parity + `tier3_sim_euler_edge` | covered |
 | VRF.ds.02 | SIM_LVLH | `tier3_simulation_lvlh*` + `tier3_lvlh_*` analytical + Bevy parity | covered |
@@ -292,8 +292,8 @@ RUNs are also expanded.
 | VRF.at.02 | SIM_wind | `tier3_drag_corotation_wind_effect` | covered |
 | VRF.el.01 | SIM_LIGHT_CIR | `tier3_sim_earth_lighting_consistency`, `tier3_bevy_earth_lighting_t01..t10`, `tier3_bevy_earth_lighting_pipeline` | covered |
 | VRF.ad.01 | SIM_VER_DRAG | `tier3_sim_drag_ver_*` (10 variants), `tier3_drag_*` analytical (8) | covered |
-| VRF.cn.01 | SIM_contact | `tier3_contact_point_pair`, `tier3_contact_line_pair`, etc. (5) | partial |
-| VRF.cn.02 | SIM_ground_contact | `tier3_contact_ground` | partial |
+| VRF.cn.01 | SIM_contact | `tier3_contact_point_pair`, `tier3_contact_point_off_center`, `tier3_contact_line_pair`, `tier3_contact_line_point`, `tier3_contact_line_side_to_side` (5 tests covering 8 RUNs with JEOD CSV cross-val) | covered |
+| VRF.cn.02 | SIM_ground_contact | `tier3_contact_ground` (`#[ignore]`d, GroundFacet not yet ported) | not covered |
 | VRF.gt.01 | SIM_grav_torque_verif | `tier3_simulation_run9a/9c/9d`, `tier3_simulation_run10a/10c/10d`, `tier3_bevy_gravity_torque_sixdof` | covered |
 | VRF.gt.02 | SIM_torque_compare_simple | `tier3_sim_torque_simple_run01..06` | partial |
 | VRF.rp.01 | SIM_1_BASIC | `tier3_simulation_srp_basic_default`, `..._varied_cr`, `tier3_bevy_srp_basic_*` | covered |
@@ -364,21 +364,21 @@ Aggregating across all sections (counts re-verified row-by-row):
 |--------|---------|---------|---------|-------------|-----|-------|
 | DYN (Dynamics) | 18 | 6 | 0 | 3 | 0 | 27 |
 | ENV (Environment) | 29 | 1 | 0 | 3 | 3 | 36 |
-| INT (Interactions) | 7 | 4 | 1 | 2 | 0 | 14 |
+| INT (Interactions) | 9 | 1 | 1 | 3 | 0 | 14 |
 | UTL (Utilities) | 14 | 2 | 0 | 2 | 9 | 27 |
 | EXP (Experimental) | 2 | 0 | 0 | 0 | 1 | 3 |
-| VRF.dyncomp (30 RUNs) | 18 | 0 | 5 | 5 | 2 | 30 |
+| VRF.dyncomp (30 RUNs) | 20 | 0 | 3 | 5 | 2 | 30 |
 | VRF.em (Earth-Moon RUNs) | 1 | 0 | 0 | 1 | 0 | 2 |
 | VRF.mars (Mars RUNs) | 1 | 0 | 0 | 2 | 0 | 3 |
-| VRF.* (per-model SIMs) | 43 | 8 | 4 | 6 | 6 | 67 |
+| VRF.* (per-model SIMs) | 42 | 8 | 4 | 7 | 6 | 67 |
 | DAT (data files) | 14 | 2 | 0 | 0 | 1 | 17 |
 | BCH (mission benchmarks) | 2 | 0 | 0 | 2 | 0 | 4 |
-| **Total** | **149** | **23** | **10** | **26** | **22** | **230** |
+| **Total** | **152** | **20** | **8** | **28** | **22** | **230** |
 
-**Parity rate**: 149 covered + 10 derived + 22 n/a-with-equivalent = 181 of
-230 rows are at parity (78.7%). Of the remaining 49, 23 are **partial**
-(code ported, coverage gaps) and 26 are **not covered** (no implementation).
-The gap list in [Audit-Findings](./Audit-Findings) triages all 49.
+**Parity rate**: 152 covered + 8 derived + 22 n/a-with-equivalent = 182 of
+230 rows are at parity (79.1%). Of the remaining 48, 20 are **partial**
+(code ported, coverage gaps) and 28 are **not covered** (no implementation).
+The gap list in [Audit-Findings](./Audit-Findings) triages all 48.
 
 ## Cross-references
 
