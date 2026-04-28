@@ -15,7 +15,7 @@ verification, no Tier 3 trajectory cross-validation").
 This matrix is the consolidated view of three existing per-axis artifacts:
 
 - [JEOD_invariants.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_invariants.md) — 68-row catalog of JEOD runtime invariants
-- [JEOD_sim_coverage.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_sim_coverage.md) — 66 production sims mapped to Tier 3 tests
+- [JEOD-Sim-Coverage](./JEOD-Sim-Coverage) — 70 production sims mapped to Tier 3 tests at per-RUN granularity
 - [STRATEGY.md](https://github.com/simnaut/bevy_jeod/blob/main/STRATEGY.md) — phase history and architectural choices
 
 It expands those into a per-capability surface that includes algorithm
@@ -25,7 +25,7 @@ RUNs at per-RUN granularity. Companion gap-list lives at
 
 ## Conventions
 
-**Status terms** (aligned with [JEOD_sim_coverage.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_sim_coverage.md)):
+**Status terms** (aligned with [JEOD-Sim-Coverage](./JEOD-Sim-Coverage)):
 
 - **covered** — capability is ported AND exercised by ≥1 Tier 3 test that
   cross-validates against the corresponding JEOD reference
@@ -384,7 +384,7 @@ The gap list in [Audit-Findings](./Audit-Findings) triages all 48.
 
 - Runtime invariant catalog: [JEOD_invariants.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_invariants.md) (68 invariants, tagged
   in source by `// JEOD_INV: XX.YY` comments).
-- Sim coverage detail: [JEOD_sim_coverage.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_sim_coverage.md) (66 production sims,
+- Sim coverage detail: [JEOD-Sim-Coverage](./JEOD-Sim-Coverage) (66 production sims,
   per-test mapping).
 - Architecture context: [STRATEGY.md](https://github.com/simnaut/bevy_jeod/blob/main/STRATEGY.md) (Phases 1–8).
 - Type-system context: [type_system.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/type_system.md) (which gaps are now structural).
