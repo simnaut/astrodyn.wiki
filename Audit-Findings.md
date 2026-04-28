@@ -24,10 +24,10 @@ can be copy-pasted as a GitHub issue title.
 
 ## Bucket 1 — Release blockers (10 items)
 
-These should either be closed before tagging a release or have an explicit
+Tracking issues #198–#207. These should either be closed before tagging a release or have an explicit
 "accepted divergence with rationale" decision recorded.
 
-### B1.1 — DYN.07 / DYN.18 / VRF.dyncomp.28: Frame-attached body (multi-body, non-trivial parent)
+### B1.1 — DYN.07 / DYN.18 / VRF.dyncomp.28: Frame-attached body (multi-body, non-trivial parent) (tracking: #198)
 
 **Gap**: Phase-5 deferred. JEOD allows a vehicle to be integrated in the
 state of a parent reference frame (not just inertial). JEOD invariants
@@ -40,7 +40,7 @@ SIM_dyncomp `RUN_attach_to_ref_frame` cross-validation.
 **Issue title**: *Implement frame-attached body integration (Phase 5
 DB.13–DB.21 deferred invariants)*
 
-### B1.2 — DYN.10: Dynamic add/remove of body actions at runtime
+### B1.2 — DYN.10: Dynamic add/remove of body actions at runtime (tracking: #199)
 
 **Gap**: SIM_removable_body_action exercises lifecycle management (add a
 body action mid-sim, remove it later). bevy_jeod exposes a static action
@@ -51,7 +51,7 @@ and add a Tier 3 mid-sim action injection test.
 
 **Issue title**: *Support dynamic body-action lifecycle (SIM_removable_body_action parity)*
 
-### B1.3 — UTL.07: LSODE integrator not ported
+### B1.3 — UTL.07: LSODE integrator not ported (tracking: #200)
 
 **Gap**: JEOD's LSODE (variable-order Adams/BDF, stiff/non-stiff) is the
 primary integrator for missions with stiff dynamics (e.g. very low-altitude
@@ -64,7 +64,7 @@ recommend RKF45 with tight error tolerance for stiff cases.
 
 **Issue title**: *Port LSODE integrator or document accepted divergence*
 
-### B1.4 — VRF.dyncomp.12 / VRF.dyncomp.13: SIM_dyncomp RUN_6C / RUN_6D drag-maneuver scenarios not covered
+### B1.4 — VRF.dyncomp.12 / VRF.dyncomp.13: SIM_dyncomp RUN_6C / RUN_6D drag-maneuver scenarios not covered (tracking: #201)
 
 **Gap**: RUN_6A is derived; RUN_6B is covered; RUN_6C and RUN_6D have no
 direct cross-validation. These exercise drag + impulsive maneuver
@@ -75,7 +75,7 @@ two new `tier3_simulation_run6c/run6d` tests.
 
 **Issue title**: *Add Tier 3 cross-validation for SIM_dyncomp RUN_6C/RUN_6D*
 
-### B1.5 — VRF.dyncomp.21 / VRF.dyncomp.25: SIM_dyncomp RUN_9B / RUN_10B not covered
+### B1.5 — VRF.dyncomp.21 / VRF.dyncomp.25: SIM_dyncomp RUN_9B / RUN_10B not covered (tracking: #202)
 
 **Gap**: rotational-state edge cases (RUN_9B = combined torques scenario,
 RUN_10B = circular orbit + zero rate). The 9-series and 10-series are
@@ -86,7 +86,7 @@ otherwise covered.
 
 **Issue title**: *Add Tier 3 coverage for SIM_dyncomp RUN_9B and RUN_10B*
 
-### B1.6 — BCH.02: Rosetta hyperbolic Earth swing-by mission benchmark
+### B1.6 — BCH.02: Rosetta hyperbolic Earth swing-by mission benchmark (tracking: #203)
 
 **Gap**: JEOD's Integrated_Validation/SIM_Earth_Moon includes a Rosetta
 swing-by case. bevy_jeod has hyperbolic-orbit unit coverage
@@ -99,7 +99,7 @@ and `tier3_simulation_rosetta_swingby`. Reference data is in JEOD.
 
 **Issue title**: *Add Rosetta swing-by mission benchmark (BCH.02)*
 
-### B1.7 — BCH.04 / VRF.mars.02 / VRF.mars.03: Phobos mission scenarios
+### B1.7 — BCH.04 / VRF.mars.02 / VRF.mars.03: Phobos mission scenarios (tracking: #204)
 
 **Gap**: Mars-Phobos system not modeled. Requires Phobos ephemeris
 (available in DE) and small-body gravity treatment (we have point-mass
@@ -111,7 +111,7 @@ build `tier3_phobos_orbit` and `tier3_phobos_orbit_init`.
 
 **Issue title**: *Add Phobos mission scenarios (BCH.04, VRF.mars.02–03)*
 
-### B1.8 — INT.12 / VRF.cn.02: SIM_ground_contact — `GroundFacet` geometry not ported
+### B1.8 — INT.12 / VRF.cn.02: SIM_ground_contact — `GroundFacet` geometry not ported (tracking: #205)
 
 **Gap**: Body-to-body contact (point/line) is fully covered with JEOD CSV
 cross-validation (5 `tier3_contact_*` tests over 8 RUNs). Ground contact
@@ -126,7 +126,7 @@ trajectory match against `SIM_ground_contact/RUN_contact_ground` CSV.
 
 **Issue title**: *Implement GroundFacet contact geometry (SIM_ground_contact parity)*
 
-### B1.9 — DYN.18 / VRF.ba.03: SIM_ref_attach not ported
+### B1.9 — DYN.18 / VRF.ba.03: SIM_ref_attach not ported (tracking: #206)
 
 **Gap**: Attaching a vehicle to a non-inertial reference frame (not
 another body, but a frame). Different from B1.1 (body-to-body
@@ -137,7 +137,7 @@ likely a single PR can close B1.1 + B1.9.
 
 **Issue title**: *Implement reference-frame attachment (SIM_ref_attach parity)*
 
-### B1.10 — ENV.20 / VRF.gv.02: SIM_csr_compare (CSR vs GGM gravity-model cross-check) not ported
+### B1.10 — ENV.20 / VRF.gv.02: SIM_csr_compare (CSR vs GGM gravity-model cross-check) not ported (tracking: #207)
 
 **Gap**: JEOD verifies that switching between gravity coefficient sets
 (CSR and GGM) preserves expected differences. We support GGM05C/GGM02C
@@ -153,11 +153,11 @@ as the production default.
 
 ## Bucket 2 — Documentation/discoverability blockers (4 items)
 
-These capabilities exist in code but are not visible to a downstream user
+Tracking issues #208–#211. These capabilities exist in code but are not visible to a downstream user
 unless they read the source. A release that hides them is worse than one
 that doesn't ship them.
 
-### B2.1 — DYN.14 / VRF.ba.02: LVLH-frame body initialization needs a recipe
+### B2.1 — DYN.14 / VRF.ba.02: LVLH-frame body initialization needs a recipe (tracking: #208)
 
 **Gap**: SIM_lvlh_init exercises spawning a vehicle at a LVLH-relative
 position. We support this via `vehicle_builder` but no `recipes::*`
@@ -167,7 +167,7 @@ behind that station" will not find the path.
 **Close with**: add `recipes::orbital_elements::iss_relative_lvlh()` or
 similar; add a `tier3_sim_lvlh_init` direct cross-validation.
 
-### B2.2 — INT.04: Aero-thermal coupling has no end-to-end example
+### B2.2 — INT.04: Aero-thermal coupling has no end-to-end example (tracking: #209)
 
 **Gap**: `thermal_rider.rs` covers the SRP side (`tier3_sim_srp_rk4_thermal`)
 but the aero side (drag coefficient varying with surface temperature) has
@@ -177,7 +177,7 @@ support it.
 **Close with**: add `tier3_sim_aero_thermal` exercising a heating/cooling
 cycle with drag-coefficient variation.
 
-### B2.3 — UTL.10: Per-integrator-group time-step coordination is implicit
+### B2.3 — UTL.10: Per-integrator-group time-step coordination is implicit (tracking: #210)
 
 **Gap**: JEOD's `JeodIntegrationGroup` lets multiple bodies integrate
 together with a shared time step. In bevy_jeod this is implicit through
@@ -187,7 +187,7 @@ but the API surface is undocumented.
 **Close with**: add a one-page section to [Strategy](./Strategy) or
 [Type-System](./Type-System) explaining the schedule-as-integration-group model.
 
-### B2.4 — UTL.19: Surface-model primitives beyond FlatPlate
+### B2.4 — UTL.19: Surface-model primitives beyond FlatPlate (tracking: #211)
 
 **Gap**: JEOD's surface model has FlatPlate, FlatPlateCircular, Cylinder.
 We have FlatPlate only. FlatPlateCircular is used for solar panel + dish
