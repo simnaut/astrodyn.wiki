@@ -375,11 +375,11 @@ boundaries (JEOD CSV ingestion, `glam::DQuat` interop) and should not grow.
   - [Strategy](./Strategy) §8 "Phase 8: Type-System Refactor (#101)".
   - `CLAUDE.md` "Precision" and "Building a Mission Crate" sections.
 
-- **Phase issues** (closed): #102, #103, #104, #105, #106, #107, #108, #109,
-  #110, #111, #112, #113. Parent: #101.
+- **Phase issues** (closed): [#102](https://github.com/simnaut/bevy_jeod/issues/102), [#103](https://github.com/simnaut/bevy_jeod/issues/103), [#104](https://github.com/simnaut/bevy_jeod/issues/104), [#105](https://github.com/simnaut/bevy_jeod/issues/105), [#106](https://github.com/simnaut/bevy_jeod/issues/106), [#107](https://github.com/simnaut/bevy_jeod/issues/107), [#108](https://github.com/simnaut/bevy_jeod/issues/108), [#109](https://github.com/simnaut/bevy_jeod/issues/109),
+  [#110](https://github.com/simnaut/bevy_jeod/issues/110), [#111](https://github.com/simnaut/bevy_jeod/issues/111), [#112](https://github.com/simnaut/bevy_jeod/issues/112), [#113](https://github.com/simnaut/bevy_jeod/issues/113). Parent: [#101](https://github.com/simnaut/bevy_jeod/issues/101).
 
-- **Future work** (deferred trackers filed at Phase 11 close-out): #150
-  (session types), #151 (capability tokens), #152 (branded simulation
-  lifetimes), #153 (Docker CSV pipeline), #154 (Bevy Reflect), #155
-  (FrameTransform Component erasure), #156 (`pre_step` hook), #157
+- **Future work** (deferred trackers filed at Phase 11 close-out): [#150](https://github.com/simnaut/bevy_jeod/issues/150)
+  (session types), [#151](https://github.com/simnaut/bevy_jeod/issues/151) (capability tokens), [#152](https://github.com/simnaut/bevy_jeod/issues/152) (branded simulation
+  lifetimes), [#153](https://github.com/simnaut/bevy_jeod/issues/153) (Docker CSV pipeline), [#154](https://github.com/simnaut/bevy_jeod/issues/154) (Bevy Reflect), [#155](https://github.com/simnaut/bevy_jeod/issues/155)
+  (FrameTransform Component erasure), [#156](https://github.com/simnaut/bevy_jeod/issues/156) (`pre_step` hook), [#157](https://github.com/simnaut/bevy_jeod/issues/157)
   (`EvaluationCase` shape).

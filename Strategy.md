@@ -779,7 +779,7 @@ jeod_frames  jeod_ephemeris    jeod_planet
      bevy_jeod (src/) — unified Bevy glue (thin, delegates to jeod_sim)
 ```
 
-`jeod_quantities` (added in #101 Phase 0) sits at the bottom of the DAG. Every
+`jeod_quantities` (added in [#101](https://github.com/simnaut/bevy_jeod/issues/101) Phase 0) sits at the bottom of the DAG. Every
 other `jeod_*` crate depends on it for typed quantities, phantom frame/time-scale
 tags, and the `F64Ext` facade. See §8 "Phase 8: Type-System Refactor" and
 [Type-System](./Type-System) for the architecture and rationale.
@@ -1460,8 +1460,8 @@ function port that surfaced during the audit.
 - `cargo nextest run --workspace`: all tests pass (including the slow
   `earth_moon` run on main-push CI)
 - `cargo clippy --workspace --tests -- -D warnings`: clean
-- Phase 7 exit-gate issues closed: #6, #49, #50, #60 (#13 already closed);
-  DynManager multi-integrable-object work split into #114 as follow-up
+- Phase 7 exit-gate issues closed: #6, [#49](https://github.com/simnaut/bevy_jeod/issues/49), [#50](https://github.com/simnaut/bevy_jeod/issues/50), [#60](https://github.com/simnaut/bevy_jeod/issues/60) (#13 already closed);
+  DynManager multi-integrable-object work split into [#114](https://github.com/simnaut/bevy_jeod/issues/114) as follow-up
 
 ### Phase 8: Type-System Refactor (#101)
 
@@ -1471,8 +1471,8 @@ system. Mission-crate code never sees `DVec3`, `PhantomData`, or
 gets compiler errors in physics language when conventions are violated.
 
 **Context:** The original Phase 1–7 plan closed in April 2026. Phase 8 is the
-type-system refactor (issue #101), planned and shipped April 2026 across 12
-sub-issues #102–#113. It is additive to the original plan: physics is unchanged
+type-system refactor (issue [#101](https://github.com/simnaut/bevy_jeod/issues/101)), planned and shipped April 2026 across 12
+sub-issues [#102](https://github.com/simnaut/bevy_jeod/issues/102)–[#113](https://github.com/simnaut/bevy_jeod/issues/113). It is additive to the original plan: physics is unchanged
 (Tier 3 baselines frozen at Phase 0 and held to within `1e-12 · magnitude`
 through every refactor-only phase).
 
@@ -1499,18 +1499,18 @@ through every refactor-only phase).
 
 | Phase | Issue | PR | Scope |
 |------:|------:|----:|-------|
-| 0 | #102 | #126 | `jeod_quantities` crate, `F64Ext`, custom diagnostics, `baselines.json` capture |
-| 1 | #103 | #130–#134 | Migrate leaf crates: `jeod_time`, `jeod_planet`, `jeod_atmosphere`, `jeod_ephemeris`, `jeod_test_data` |
-| 2 | #104 | #129, #135–#140 | Migrate `jeod_math` (commitment-point gate) |
-| 3 | #105 | #141 | Migrate `jeod_frames` + `jeod_dynamics` typed siblings |
-| 4 | #106 | #142 | Migrate `jeod_gravity` + `jeod_interactions` typed siblings |
-| 5 | #107 | #143 | Migrate `jeod_sim` public API + typestate `VehicleBuilder` |
-| 6 | #108 | #145 | Migrate `jeod_runner` + introduce `jeod_sim::recipes` (`building_blocks`/`scenarios`/`verification`) |
-| 7 | #109 | #147 | Tier 3 wave A: VerificationCase one-liners + ExtrasComparator dispatch |
-| 8 | #110 | #146 | Tier 3 wave B: archetype-B classification + `recipes::helpers/` infrastructure |
-| 9 | #111 | #148 | Migrate root package + Bevy integration: typed Components + 5/20 systems |
-| 10 | #112 | #149 | Purge deprecated APIs + complete typed-sibling coverage + retire `sim_test_helpers` |
-| 11 | #113 | (this PR) | Documentation, CI polish, compile-time budget enforcement |
+| 0 | [#102](https://github.com/simnaut/bevy_jeod/issues/102) | [#126](https://github.com/simnaut/bevy_jeod/issues/126) | `jeod_quantities` crate, `F64Ext`, custom diagnostics, `baselines.json` capture |
+| 1 | [#103](https://github.com/simnaut/bevy_jeod/issues/103) | [#130](https://github.com/simnaut/bevy_jeod/issues/130)–[#134](https://github.com/simnaut/bevy_jeod/issues/134) | Migrate leaf crates: `jeod_time`, `jeod_planet`, `jeod_atmosphere`, `jeod_ephemeris`, `jeod_test_data` |
+| 2 | [#104](https://github.com/simnaut/bevy_jeod/issues/104) | [#129](https://github.com/simnaut/bevy_jeod/issues/129), [#135](https://github.com/simnaut/bevy_jeod/issues/135)–[#140](https://github.com/simnaut/bevy_jeod/issues/140) | Migrate `jeod_math` (commitment-point gate) |
+| 3 | [#105](https://github.com/simnaut/bevy_jeod/issues/105) | [#141](https://github.com/simnaut/bevy_jeod/issues/141) | Migrate `jeod_frames` + `jeod_dynamics` typed siblings |
+| 4 | [#106](https://github.com/simnaut/bevy_jeod/issues/106) | [#142](https://github.com/simnaut/bevy_jeod/issues/142) | Migrate `jeod_gravity` + `jeod_interactions` typed siblings |
+| 5 | [#107](https://github.com/simnaut/bevy_jeod/issues/107) | [#143](https://github.com/simnaut/bevy_jeod/issues/143) | Migrate `jeod_sim` public API + typestate `VehicleBuilder` |
+| 6 | [#108](https://github.com/simnaut/bevy_jeod/issues/108) | [#145](https://github.com/simnaut/bevy_jeod/issues/145) | Migrate `jeod_runner` + introduce `jeod_sim::recipes` (`building_blocks`/`scenarios`/`verification`) |
+| 7 | [#109](https://github.com/simnaut/bevy_jeod/issues/109) | [#147](https://github.com/simnaut/bevy_jeod/issues/147) | Tier 3 wave A: VerificationCase one-liners + ExtrasComparator dispatch |
+| 8 | [#110](https://github.com/simnaut/bevy_jeod/issues/110) | [#146](https://github.com/simnaut/bevy_jeod/issues/146) | Tier 3 wave B: archetype-B classification + `recipes::helpers/` infrastructure |
+| 9 | [#111](https://github.com/simnaut/bevy_jeod/issues/111) | [#148](https://github.com/simnaut/bevy_jeod/issues/148) | Migrate root package + Bevy integration: typed Components + 5/20 systems |
+| 10 | [#112](https://github.com/simnaut/bevy_jeod/issues/112) | [#149](https://github.com/simnaut/bevy_jeod/issues/149) | Purge deprecated APIs + complete typed-sibling coverage + retire `sim_test_helpers` |
+| 11 | [#113](https://github.com/simnaut/bevy_jeod/issues/113) | (this PR) | Documentation, CI polish, compile-time budget enforcement |
 
 **Acceptance:** mission code reads like physics — `let altitude = 400.0.km()` —
 and the compiler rejects frame mismatches, scalar-vs-vector quaternion confusion,
@@ -1522,16 +1522,16 @@ example.
 
 | Topic | Tracker |
 |-------|--------:|
-| Session types for integrator stage ordering (design spike) | #150 |
-| Capability tokens vs Bevy SystemSets (design spike) | #151 |
-| Branded `Simulation<'sim>` lifetimes (design spike) | #152 |
-| Docker CSV regeneration pipeline modernization | #153 |
-| Bevy `Reflect` impls for `uom`-backed types | #154 |
-| Type-erase `FrameTransform`-shaped Bevy Components | #155 |
-| `pre_step` hook on `VerificationCaseExt` | #156 |
-| `EvaluationCase` recipe shape for non-propagating tests | #157 |
+| Session types for integrator stage ordering (design spike) | [#150](https://github.com/simnaut/bevy_jeod/issues/150) |
+| Capability tokens vs Bevy SystemSets (design spike) | [#151](https://github.com/simnaut/bevy_jeod/issues/151) |
+| Branded `Simulation<'sim>` lifetimes (design spike) | [#152](https://github.com/simnaut/bevy_jeod/issues/152) |
+| Docker CSV regeneration pipeline modernization | [#153](https://github.com/simnaut/bevy_jeod/issues/153) |
+| Bevy `Reflect` impls for `uom`-backed types | [#154](https://github.com/simnaut/bevy_jeod/issues/154) |
+| Type-erase `FrameTransform`-shaped Bevy Components | [#155](https://github.com/simnaut/bevy_jeod/issues/155) |
+| `pre_step` hook on `VerificationCaseExt` | [#156](https://github.com/simnaut/bevy_jeod/issues/156) |
+| `EvaluationCase` recipe shape for non-propagating tests | [#157](https://github.com/simnaut/bevy_jeod/issues/157) |
 | Const-generic dimensional analysis | obviated by `uom` adoption (Phase 0) |
-| Spherical harmonics evaluation performance | tracked under #65 |
+| Spherical harmonics evaluation performance | tracked under [#65](https://github.com/simnaut/bevy_jeod/issues/65) |
 
 ---
 

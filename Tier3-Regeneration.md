@@ -87,7 +87,7 @@ the regeneration script. The `xtask` wrapper handles the mount
 automatically; this message only appears if you invoke `docker run`
 directly without the `-v .../generate_references.sh:/generate_references.sh:ro`
 flag (or if you copied an outdated incantation from earlier docs that
-predate #86).
+predate [#86](https://github.com/simnaut/bevy_jeod/issues/86)).
 
 ### `No such file or directory: ../jeod` or `../trick`
 
@@ -141,5 +141,5 @@ it for the reproducibility guarantee.
   isn't mounted.
 - [Strategy](./Strategy) §6 "Verification Strategy" — Tier 3's role in the
   three-tier verification approach.
-- Closed: #86 (Docker entrypoint bash syntax error), #153 (Docker CSV
+- Closed: [#86](https://github.com/simnaut/bevy_jeod/issues/86) (Docker entrypoint bash syntax error), [#153](https://github.com/simnaut/bevy_jeod/issues/153) (Docker CSV
   regeneration pipeline modernization).
