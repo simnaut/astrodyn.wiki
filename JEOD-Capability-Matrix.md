@@ -16,7 +16,7 @@ This matrix is the consolidated view of three existing per-axis artifacts:
 
 - [JEOD_invariants.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_invariants.md) — 68-row catalog of JEOD runtime invariants
 - [JEOD-Sim-Coverage](./JEOD-Sim-Coverage) — 70 production sims mapped to Tier 3 tests at per-RUN granularity
-- [STRATEGY.md](https://github.com/simnaut/bevy_jeod/blob/main/STRATEGY.md) — phase history and architectural choices
+- [Strategy](./Strategy) — phase history and architectural choices
 
 It expands those into a per-capability surface that includes algorithm
 sub-rows, data files, mission benchmarks, and JEOD's `verif/SIM_dyncomp`
@@ -119,7 +119,7 @@ not file names. There are 311 distinct `tier3_*` functions across
 | ENV.32 | RNP J2000 — polar motion (xpyp_daily / xpyp_monthly) | `RNPJ2000/polar_motion_j2000.cc` + `data/xpyp_*.cc` | `crates/jeod_frames/src/rotation_j2000.rs` (EOP-driven polar motion) | covered | `tier3_simulation_run2p_polar_motion`, `tier3_sim_polar_motion`, `tier3_bevy_run2p_polar_motion` | |
 | ENV.33 | RNP Mars — precession + nutation + rotation | `environment/RNP/RNPMars/` | `crates/jeod_frames/src/rotation_mars.rs` | covered | `tier3_sim_mars_rotation_dispatch`, `tier3_sim_multi_source_rotation` | |
 | ENV.34 | RNP Generic (configurable per-planet) | `environment/RNP/GenericRNP/` | `crates/jeod_frames/src/rotation_moon.rs` (Moon-specific) | partial | `tier3_reference_run10a_libration_period` (Moon) | Moon and Mars covered; arbitrary-planet generic-RNP not fully exercised. |
-| ENV.35 | Earth lighting — shadow detection (cylindrical / conical) | `environment/earth_lighting/` | `crates/jeod_interactions/src/earth_lighting.rs`, `shadow.rs` | covered | `tier3_bevy_earth_lighting_pipeline`, `tier3_bevy_earth_lighting_t01`, `tier3_bevy_earth_lighting_t02`, `tier3_bevy_earth_lighting_t03`, `tier3_bevy_earth_lighting_t04`, `tier3_bevy_earth_lighting_t05`, `tier3_bevy_earth_lighting_t06`, `tier3_bevy_earth_lighting_t07`, `tier3_bevy_earth_lighting_t08`, `tier3_bevy_earth_lighting_t09`, `tier3_bevy_earth_lighting_t10`, `tier3_sim_earth_lighting_consistency` | See [earth_lighting_validation.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/earth_lighting_validation.md). |
+| ENV.35 | Earth lighting — shadow detection (cylindrical / conical) | `environment/earth_lighting/` | `crates/jeod_interactions/src/earth_lighting.rs`, `shadow.rs` | covered | `tier3_bevy_earth_lighting_pipeline`, `tier3_bevy_earth_lighting_t01`, `tier3_bevy_earth_lighting_t02`, `tier3_bevy_earth_lighting_t03`, `tier3_bevy_earth_lighting_t04`, `tier3_bevy_earth_lighting_t05`, `tier3_bevy_earth_lighting_t06`, `tier3_bevy_earth_lighting_t07`, `tier3_bevy_earth_lighting_t08`, `tier3_bevy_earth_lighting_t09`, `tier3_bevy_earth_lighting_t10`, `tier3_sim_earth_lighting_consistency` | See [Earth-Lighting-Validation](./Earth-Lighting-Validation). |
 | ENV.36 | SPICE kernel interface (CSPICE bindings) | `models/environment/spice/` | n/a (replaced by ANISE) | n/a | — | **Equivalent**: ANISE reads SPK kernels natively in Rust; no FFI required. |
 
 ---
@@ -386,11 +386,11 @@ The gap list in [Audit-Findings](./Audit-Findings) triages all 48.
   in source by `// JEOD_INV: XX.YY` comments).
 - Sim coverage detail: [JEOD-Sim-Coverage](./JEOD-Sim-Coverage) (66 production sims,
   per-test mapping).
-- Architecture context: [STRATEGY.md](https://github.com/simnaut/bevy_jeod/blob/main/STRATEGY.md) (Phases 1–8).
-- Type-system context: [type_system.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/type_system.md) (which gaps are now structural).
-- Numerical-divergence catalog: [numerical_differences.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/numerical_differences.md) (where our
+- Architecture context: [Strategy](./Strategy) (Phases 1–8).
+- Type-system context: [Type-System](./Type-System) (which gaps are now structural).
+- Numerical-divergence catalog: [Numerical-Differences](./Numerical-Differences) (where our
   numbers intentionally differ from JEOD's).
-- Earth-lighting validation: [earth_lighting_validation.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/earth_lighting_validation.md).
+- Earth-lighting validation: [Earth-Lighting-Validation](./Earth-Lighting-Validation).
 
 ## How to keep this matrix current
 

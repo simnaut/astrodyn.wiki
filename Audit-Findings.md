@@ -184,8 +184,8 @@ together with a shared time step. In bevy_jeod this is implicit through
 Bevy's `FixedUpdate` schedule. Multi-body sims (Apollo, Earth-Moon) work,
 but the API surface is undocumented.
 
-**Close with**: add a one-page section to [STRATEGY.md](https://github.com/simnaut/bevy_jeod/blob/main/STRATEGY.md) or
-[type_system.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/type_system.md) explaining the schedule-as-integration-group model.
+**Close with**: add a one-page section to [Strategy](./Strategy) or
+[Type-System](./Type-System) explaining the schedule-as-integration-group model.
 
 ### B2.4 — UTL.19: Surface-model primitives beyond FlatPlate
 
