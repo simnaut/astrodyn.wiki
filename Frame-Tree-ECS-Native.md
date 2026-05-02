@@ -1,0 +1,676 @@
+# Frame Tree ECS-Native Shape — Design (issue #268)
+
+## 1. Context & scope
+
+PR #260 closed [#71](https://github.com/simnaut/bevy_jeod/issues/71)
+by lifting `jeod_runner`'s arena-based `FrameTree` into Bevy as a
+`Resource` (`FrameTreeR`) plus five per-body `*FrameIdC` components
+that map ECS entities to arena `FrameId`s, with two
+`sync_*_to_frame_system` systems copying ECS state into the arena
+each tick.
+
+The shape works but walks past CLAUDE.md's guidance:
+
+> RefFrame tree → entities with Parent/Children hierarchy
+
+This doc is the design for the long-term ECS-native replacement.
+It is not the migration; it is the target shape, the migration
+sequencing, and the tie-in to the typed-state work tracked in
+[#263](https://github.com/simnaut/bevy_jeod/issues/263).
+
+A working **prototype branch** —
+[`study/268-frame-tree-ecs-native`](https://github.com/simnaut/bevy_jeod/tree/study/268-frame-tree-ecs-native)
+— validates the shape end-to-end:
+- 4 prototype tests assert bit-identity between
+  `FrameTreeR.compute_relative_state` (arena) and the new
+  `RelativeFrameState` SystemParam (ECS).
+- All 115 existing `bevy_parity_*` tests stay green under the
+  prototype's dual-write infrastructure.
+- A compile-only `frame_switch_system_ecs_native_sketch` shows the
+  full Sketch 2 below is real Rust.
+
+## 2. Bevy-native goal
+
+The target is **frames participating in ordinary Bevy idioms**, not
+"abstract over arena and ECS so the runner and Bevy share code"
+(the latter would just preserve arena-style methods on a Bevy
+resource — exactly what `FrameTreeR` already is, with extra
+plumbing).
+
+Concretely:
+
+- **Frames are entities.** Hierarchy lives on Bevy 0.18's
+  `ChildOf` / `Children` relationship (Bevy ≥ 0.16 renamed
+  `Parent` to `ChildOf`). Reparenting on a frame switch is
+  `commands.entity(frame).insert(ChildOf(new_parent))`.
+- **Frame state lives as components** on those entities:
+  `FrameTransC` (position + velocity vs parent), `FrameRotC`
+  (`q_parent_this`, `t_parent_this`), `FrameAngVelC`
+  (`ang_vel_this`). Change detection fires per-component.
+- **Frame kind is expressed as marker components**
+  (`InertialFrameMarker`, `PlanetFixedFrameMarker`,
+  `BodyFrameMarker`, `IntegrationFrameMarker`) — the Bevy idiom
+  for query keying via `With<…>`. Replaces the runtime
+  `RefFrameKind` enum on the arena side.
+- **Cross-frame operations expose as Bevy `SystemParam`s** —
+  `RelativeFrameState`, `FrameOrigin`. Mission code passes
+  `Entity` handles and never sees a `FrameId`, the arena, or any
+  trait method.
+- **`FrameTreeR` and the five `*FrameIdC` components disappear
+  from the user-facing surface.** `jeod_runner` keeps its arena
+  (it has no `World`); the Bevy adapter does not mirror it.
+
+The acid test for any proposed shape: **does mission code asking
+"give me body X's position in frame Y" look like a normal Bevy
+SystemParam call, or like an arena lookup?** If the latter, the
+design has not gone far enough. The prototype demonstrates the
+former concretely (Sketch 1 below).
+
+## 3. Constraints
+
+### Three-layer rule (CLAUDE.md, verbatim)
+
+> All physics lives in **`jeod_*`** crates (pure Rust, zero Bevy
+> dependency). Orchestration lives in **`jeod_sim`** (composes
+> `jeod_*` functions into pipeline stages, re-exports all types;
+> zero Bevy dependency). Bevy wiring lives in the **`bevy_jeod`**
+> root package (`src/` — thin glue: component derives, systems
+> that delegate to `jeod_sim` functions, plugin registration).
+>
+> The root package depends **only** on `jeod_sim` + `bevy` —
+> never on `jeod_*` crates directly.
+
+Implication: any frame-tree work must keep the arena (used by
+`jeod_runner`) functioning unchanged, and put new ECS-side state
+in `bevy_jeod` only.
+
+### RF.10 (`docs/JEOD_invariants.md`, verbatim)
+
+> Integration-frame state must be shifted to root-inertial via the
+> integration-origin offset before passing to consumers that *mix
+> it with root-inertial source positions* (gravity sources, Sun,
+> Moon). Affected sites: gravity, relativistic, SRP
+> (`sun_to_vehicle`, shadow), solar beta, earth lighting. Sites
+> that operate within a single planet's inertial frame (atmosphere,
+> drag velocity, LVLH, geodetic, orbital elements) are NOT shift
+> sites — the body's integration frame IS that planet's inertial
+> frame in realistic configs, and shifting would break them.
+>
+> Status: partial — structural for shift sites (the
+> `Position<IntegrationFrame> + Position<RootInertial>` mismatch
+> makes `body - sun_pos` refuse to compile, forcing
+> `to_inertial(&o)`); convention for non-shift sites (consumer
+> takes raw `DVec3`, frame correctness depends on runtime
+> invariant `body.integ_source == consumer_planet_source`).
+
+The new shape must preserve the structural shift-site guard. The
+non-shift-site convention is what #263 is about (Section 11
+below).
+
+### Tier 3 regression surface
+
+Four named tests must remain green: `tier3_apollo8_frame_switch`
+(frame switching), `tier3_sim_mars_orbit` (pfix rotation),
+`tier3_sim_polar_motion` (RNP), `tier3_sim_shadow_2a` (eclipse +
+pfix).
+
+### "No half-baked"
+
+No "good enough" approximation of the existing helpers. Bit-
+identical numerics or the design isn't done. The prototype's 4
+parity tests demonstrate this is achievable.
+
+## 4. Current architecture summary
+
+```
+                ┌──────────────────────────────────────────────────┐
+                │             jeod_frames::FrameTree               │
+                │   Vec<FrameNode { name, kind, RefFrameState }>   │
+                │   Vec<Option<FrameId>>  (parent links)           │
+                │   Vec<Vec<FrameId>>     (children lists)         │
+                │   FrameId = usize                                │
+                └──────────┬─────────────────────────────┬─────────┘
+                           │                             │
+              jeod_sim::frame_orchestration              │
+              ─ sync_pfix_rotation                       │
+              ─ frame_origin / frame_origin_typed        │
+              ─ compute_relative_state_typed             │
+              ─ evaluate_and_apply_frame_switch          │
+                           │                             │
+              jeod_sim::source_state                     │
+              ─ source_position / set_source_position    │
+              ─ source_pfix_rotation / set_source_state  │
+                           │                             │
+                  ┌────────┴───────┐         ┌───────────┴───────────┐
+                  │  jeod_runner   │         │      bevy_jeod        │
+                  │ Simulation     │         │ FrameTreeR (Resource) │
+                  │ owns FrameTree │         │ wraps FrameTree       │
+                  └────────────────┘         │                       │
+                                             │ Per-body components:  │
+                                             │  SourceFrameIdC       │
+                                             │  SourcePfixFrameIdC   │
+                                             │  RetiredPfixFrameIdC  │
+                                             │  BodyFrameIdC         │
+                                             │  IntegFrameIdC        │
+                                             │                       │
+                                             │ Sync systems:         │
+                                             │  sync_source_to_frame │
+                                             │  sync_body_to_frame   │
+                                             │ (copy ECS → arena)    │
+                                             └───────────────────────┘
+```
+
+The two storage backends (ECS components on bodies/sources +
+arena `FrameTree`) hold overlapping state and require sync each
+tick. Mission code reaching for cross-frame state must go through
+`Res<FrameTreeR>` and `*FrameIdC` lookups.
+
+## 5. Target ECS shape — per-state mapping
+
+For each piece of state the current shape carries, where it lives
+in the ECS-native target:
+
+| Current (PR #260)                       | Target (this design)                                                                |
+|-----------------------------------------|--------------------------------------------------------------------------------------|
+| `FrameTreeR` Resource                   | **disappears.** The Bevy adapter no longer mirrors an arena.                         |
+| `RootFrameIdR` Resource                 | **becomes** `RootFrameEntityR(Entity)` — the root frame entity ID.                   |
+| `SourceFrameIdC(FrameId)` on source     | **becomes** `FrameEntityC(Entity)` on source, pointing at the source's frame entity. |
+| `SourcePfixFrameIdC(FrameId)` on source | **becomes** `PfixFrameEntityC(Entity)` on source, pointing at the pfix frame entity. |
+| `BodyFrameIdC(FrameId)` on body         | **becomes** `FrameEntityC(Entity)` on body. (Same component name as for sources.)    |
+| `IntegFrameIdC(FrameId)` on body        | **disappears.** The body's integ frame is its frame entity's `ChildOf` parent.       |
+| `RetiredPfixFrameIdC(FrameId)` on source | **becomes** a stashed `Entity` (or just rely on Bevy entity reuse / despawn).       |
+| `RefFrameState { trans, rot }` on node  | **splits across** `FrameTransC` + `FrameRotC` + `FrameAngVelC` on the frame entity. |
+| `FrameNode.kind: RefFrameKind` enum     | **becomes** marker components (`InertialFrameMarker`, `PlanetFixedFrameMarker`,      |
+|                                         | `BodyFrameMarker`, `IntegrationFrameMarker`).                                        |
+| Arena parent/children vectors           | **become** Bevy 0.18's `ChildOf` / `Children` relationship.                          |
+| Arena `FrameTree::find_by_name`         | **becomes** `Query<Entity, With<Name>>` filtered by the `Name` component.            |
+
+Decision rationale:
+- **Component split** (Q2): the three pieces of `RefFrameState`
+  are independently mutated. `FrameTransC` is rewritten by
+  integration / source-state updates; `FrameRotC` by pfix rotation;
+  `FrameAngVelC` alongside pfix rotation but stays at zero for
+  inertial / body frames. Splitting buys finer change detection.
+  The prototype validates the split with bit-identical numerics.
+- **Body Entity ≠ body-frame Entity** (Q3): kept separate. A body
+  carries domain components (mass, dynamics config, integrator
+  state) and its frame entity carries frame state. Collapsing them
+  would mix two roles on one entity and complicate query filters.
+  Bodies link to their frame entity via `FrameEntityC`.
+- **Marker components** (Q4): standard Bevy idiom, lets queries
+  key off `With<PlanetFixedFrameMarker>` instead of carrying a
+  runtime kind enum. The marker suffix avoids colliding with
+  `jeod_sim`'s phantom-frame types (`BodyFrame`, `PlanetFixed`,
+  `IntegrationFrame`).
+
+## 6. Mission-code surface — SystemParam catalog (load-bearing)
+
+Three Bevy `SystemParam`s replace the entire mission-code reach
+into the frame tree.
+
+### `RelativeFrameState<'w, 's>` (prototype landed)
+
+Replaces `FrameTreeR.compute_relative_state(from_id, to_id)` and
+`frame_origin(tree, root, frame_id)`. Walks the ECS hierarchy via
+`Query<&ChildOf>` plus `Query<(&FrameTransC, &FrameRotC,
+&FrameAngVelC)>`, composes states using the pure-state math
+re-exported from `jeod_frames` via `jeod_sim`.
+
+```rust
+pub struct RelativeFrameState<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    states: Query<'w, 's, (&'static FrameTransC, &'static FrameRotC, &'static FrameAngVelC)>,
+}
+
+impl RelativeFrameState<'_, '_> {
+    pub fn position(&self, from: Entity, to: Entity) -> DVec3 { … }
+    pub fn position_velocity(&self, from: Entity, to: Entity) -> (DVec3, DVec3) { … }
+    pub fn relative_state(&self, from: Entity, to: Entity) -> RefFrameState { … }
+}
+```
+
+### Before / After diff (prototype branch evidence)
+
+**Before** — arena lookup through `FrameTreeR`:
+
+```rust
+fn read_via_arena(
+    frame_tree: Res<FrameTreeR>,
+    bodies: Query<&BodyFrameIdC, With<MyBody>>,
+    planets: Query<&SourcePfixFrameIdC, With<MyPlanet>>,
+) -> DVec3 {
+    let body_fid = bodies.single().unwrap().0;
+    let pfix_fid = planets.single().unwrap().0;
+    frame_tree.0.compute_relative_state(pfix_fid, body_fid).trans.position
+}
+```
+
+**After** — `RelativeFrameState` SystemParam wrapping ECS queries:
+
+```rust
+fn read_via_systemparam(
+    rel: RelativeFrameState,
+    bodies: Query<&FrameEntityC, With<MyBody>>,
+    planets: Query<&PfixFrameEntityC, With<MyPlanet>>,
+) -> DVec3 {
+    let body_e = bodies.single().unwrap().0;
+    let pfix_e = planets.single().unwrap().0;
+    rel.position(pfix_e, body_e)
+}
+```
+
+The "After" never names a `FrameId`, never holds
+`Res<FrameTreeR>`, never reaches into arena indices. It reads
+like any other Bevy SystemParam call. The prototype test
+[`relative_frame_state_matches_arena`](https://github.com/simnaut/bevy_jeod/blob/study/268-frame-tree-ecs-native/tests/prototype_relative_frame_state.rs)
+asserts the two paths are bit-identical.
+
+### `FrameOrigin<'w, 's>` (planned)
+
+Specialized `RelativeFrameState` variant for the common
+"frame-vs-root" query that gravity and integration code needs
+today. Returns `(Position<RootInertial>, Velocity<RootInertial>)`
+typed at the root-inertial phantom (per the inertial-frame
+phantoms in CLAUDE.md). Sugar over `rel.position_velocity(root,
+frame)`; landed as a separate SystemParam to make the typed
+return value's frame phantom explicit.
+
+### `SourceMutator<'w, 's>` (extended in this design)
+
+The existing `SourceMutator` (`src/source_mutator.rs`) wraps
+`set_source_position` and `set_source_state`. Phase A surfaced
+`jeod_sim::source_state` as the *second* arena consumer beyond
+`frame_orchestration` (5 functions: `source_position`,
+`source_pfix_rotation`, `set_source_position`, `set_source_state`,
+`source_frame_id`). The migration extends `SourceMutator` to
+expose all 5 over the new ECS components + `FrameTransC` /
+`FrameRotC` writes. Same SystemParam shape as today; new methods.
+
+### Catalog scope discipline
+
+These three SystemParams are the **complete user-facing surface**
+the design commits to. Additional helpers (e.g., a
+`FrameSwitchHandler` SystemParam) can be added on demand if
+mission code asks for them. The design pressure-tested: every
+current consumer of `FrameTreeR` / `compute_relative_state` /
+`frame_origin` (inventoried in Phase A) maps to one of these
+three, plus internal-only registration / sync systems that don't
+need a stable mission-facing surface.
+
+## 7. Internal algorithm sharing
+
+Per the feedback that prompted this design's reframing, **do not
+introduce a `FrameStorage` trait** spanning the runner's arena and
+a Bevy backing store. That shape preserves arena-style APIs in
+mission-code reach, defeating the point of using Bevy.
+
+The right factoring split:
+
+1. **Pure state math** stays in `jeod_frames` unchanged
+   (`RefFrameState::incr_left`, `incr_right`, `negate`, plus the
+   underlying `RefFrameTrans` / `RefFrameRot` ops). These are
+   pure functions on `RefFrameState` pairs with no tree storage
+   involved. Both `jeod_runner` (arena) and `bevy_jeod` (ECS
+   hierarchy) reuse them.
+2. **Tree-walking algorithms** (`compose_to_ancestor`,
+   `common_ancestor`, `compute_relative_state`, `reparent`) are
+   **rewritten natively per consumer**:
+   - `jeod_runner`: keeps the arena impls as today (no change).
+   - `bevy_jeod`: walks `Query<&ChildOf>` plus
+     `Query<(&FrameTransC, &FrameRotC, &FrameAngVelC)>` directly.
+     The prototype's `RelativeFrameState::compose_to_ancestor` is
+     ~20 lines, calling pure-state math on each step.
+3. **Optional thin trait**: only land if it stays *invisible to
+   mission code*. The prototype declined to introduce one — the
+   ~20-line native implementation is small enough that the
+   duplication cost is lower than the cost of the trait surface
+   intruding on Bevy ergonomics.
+
+The runner's arena code is unchanged. The runner does not depend
+on Bevy. Both consumers share the pure-state math; neither shares
+tree-walking. This satisfies the three-layer rule and keeps each
+consumer's API surface idiomatic to its own world.
+
+## 8. `jeod_runner` strategy
+
+**Decision: `jeod_runner` keeps its arena unchanged.**
+
+- The `Simulation` struct in
+  `crates/jeod_runner/src/simulation/mod.rs` is a monolithic owner
+  (`frame_tree: FrameTree`, `bodies: Vec<SimBody>`, etc.). Moving
+  it onto a Bevy `World` would be a runner rewrite, not a frame-
+  tree migration.
+- The runner's primary purpose — Tier 3 cross-validation tests
+  and offline studies that don't need ECS scheduling — is well-
+  served by the arena. Adopting `bevy_ecs::World` would add a
+  heavy dependency that contradicts the "lightweight harness"
+  role CLAUDE.md describes.
+- All existing orchestration helpers
+  (`frame_orchestration::evaluate_and_apply_frame_switch`,
+  `source_state::set_source_position`, etc.) keep their arena-
+  shaped signatures. Bevy reimplements equivalent logic over
+  ECS hierarchy + queries, sharing only the pure-state math
+  (Section 7). No changes to `jeod_runner` are required by this
+  design.
+
+This means the migration is entirely contained in `bevy_jeod`
+plus (optionally, late) some tagging cleanup in `jeod_sim` to
+clarify which helpers stay arena-shaped vs which are absorbed
+into per-consumer native code.
+
+## 9. System consolidation
+
+The current `bevy_jeod` schedule includes registration systems,
+sync systems, and despawn observers. After the migration:
+
+| System (today)                       | Fate under the new shape                                             |
+|--------------------------------------|----------------------------------------------------------------------|
+| `register_source_frames_system`      | **Stays.** Spawns the source's frame entity instead of arena node.   |
+| `register_pfix_frames_system`        | **Stays.** Spawns the pfix frame entity ChildOf the source frame.    |
+| `register_body_frames_system`        | **Stays.** Spawns the body's frame entity ChildOf the integ frame.   |
+| `sync_source_to_frame_system`        | **Disappears.** Source state is written directly to `FrameTransC`.   |
+| `sync_body_to_frame_system`          | **Disappears.** Integration writes `TranslationalStateC` *and*       |
+|                                      | the body frame entity's `FrameTransC` (or systems read directly      |
+|                                      | from `TranslationalStateC` / its successor — see Section 11).        |
+| `planet_fixed_rotation_system`       | **Stays, simplified.** Writes only to the pfix frame entity's        |
+|                                      | `FrameRotC` + `FrameAngVelC`. The arena pfix-node sync via            |
+|                                      | `sync_pfix_rotation` disappears.                                     |
+| `frame_switch_system`                | **Stays, rewritten.** Uses `commands.entity(frame).insert(ChildOf(p))` |
+|                                      | + `RelativeFrameState` (see Section 10 and the prototype's            |
+|                                      | `frame_switch_system_ecs_native_sketch`).                            |
+| `gravity_computation_system`         | **Stays, simplified.** Uses `FrameOrigin` SystemParam to query        |
+|                                      | non-root integ-frame origins. Drops `Res<FrameTreeR>` +               |
+|                                      | `IntegFrameIdC` lookups.                                              |
+| `integration_system`                 | **Stays, simplified.** Same pattern as gravity system; per-stage      |
+|                                      | origin interpolation reads through `FrameOrigin`.                     |
+| Despawn observers (`on_*_despawn`)   | **Disappear.** Bevy's hierarchy plugin handles `Children` cleanup     |
+|                                      | when frame entities despawn; no arena retirement bookkeeping needed. |
+
+Net effect: 2 sync systems removed, 4 despawn observers removed,
+`gravity_computation_system` and `integration_system`
+significantly cleaner (no arena reach). Registration systems stay
+but spawn entities instead of arena nodes.
+
+## 10. Frame-switch flow under the new shape
+
+The prototype's compile-only sketch
+(`frame_switch_system_ecs_native_sketch` in `src/frame_param.rs`)
+shows the full flow:
+
+```rust
+fn frame_switch_system_ecs_native(
+    mut commands: Commands,
+    rel: RelativeFrameState,
+    sources: Query<&FrameEntityC, Without<BodyFrameMarker>>,
+    mut bodies: Query<(
+        Entity,
+        &mut TranslationalStateC<…>,  // typed per #263
+        &FrameEntityC,
+        &mut FrameSwitchesC,
+        &mut GravityControlsC,
+    )>,
+    parents: Query<&ChildOf>,
+) {
+    for (body_entity, mut trans, body_frame, mut switches, mut gravity_controls) in &mut bodies {
+        if switches.0.is_empty() { continue; }
+
+        // Current integ frame is the body frame's parent — no
+        // IntegFrameIdC lookup needed.
+        let current_integ_frame = parents.get(body_frame.0).unwrap().parent();
+
+        // Walk active switches; evaluate distance via SystemParam.
+        let triggered = switches.0.iter().enumerate().find_map(|(idx, sw)| {
+            if !sw.active { return None; }
+            let target_frame = sources.get(sw.target_source).ok()?.0;
+            let body_pos_in_target = rel.position(target_frame, body_frame.0).length_squared();
+            let body_pos_in_current = rel.position(current_integ_frame, body_frame.0).length_squared();
+            let threshold_sq = sw.switch_distance * sw.switch_distance;
+            let fire = match sw.switch_sense {
+                SwitchSense::OnApproach  => body_pos_in_target < threshold_sq,
+                SwitchSense::OnDeparture => body_pos_in_current > threshold_sq,
+            };
+            fire.then_some((idx, target_frame))
+        });
+
+        let Some((idx, new_parent_frame)) = triggered else { continue; };
+
+        // Reproject body's translational state into the new integ
+        // frame using the SystemParam.
+        let new_state = rel.relative_state(new_parent_frame, body_frame.0);
+        trans.position = new_state.trans.position.into();  // typed wrap
+        trans.velocity = new_state.trans.velocity.into();
+
+        // Reparent — the load-bearing ECS-native operation.
+        commands.entity(body_frame.0).insert(ChildOf(new_parent_frame));
+
+        // Flip gravity controls.
+        switches.0[idx].active = false;
+        let target_source = switches.0[idx].target_source;
+        for ctrl in &mut gravity_controls.0.controls {
+            ctrl.differential = ctrl.source_name != target_source;
+        }
+    }
+}
+```
+
+The **load-bearing change** is `commands.entity(body_frame).insert(ChildOf(new_parent_frame))`,
+replacing `frame_tree.reparent(body_frame_id, new_integ_fid)` and
+the surrounding `update IntegFrameIdC` bookkeeping. Bevy's
+hierarchy plugin handles the rest (updating `Children` on both
+old and new parents). The `IntegFrameIdC` component disappears
+entirely — the body frame entity's parent *is* the integration
+frame.
+
+## 11. #263 tie-in (in scope)
+
+[#263](https://github.com/simnaut/bevy_jeod/issues/263) Section A
+catalogs the `TranslationalStateC<RootInertial>` type-lie for
+non-root bodies and three other untyped-frame leaks. The PR #260
+review thread flagged this repeatedly — derived-state systems
+(geodetic, solar-beta, SRP-vs-Sun, atmosphere) read
+`TranslationalStateC` as if it were absolute root-inertial, but
+for `IntegSourceC(Some(planet))` bodies it's actually integ-frame-
+relative.
+
+**The ECS-native shape makes typed `TranslationalStateC<P>` the
+natural typing**, because the body's `ChildOf` parent *is* the
+integration-frame entity, and that entity carries a planet
+phantom marker. Concretely:
+
+- A planet's frame entity carries `Frame<P: Planet>` marker
+  (e.g., `Frame<Earth>`). Currently this is implicit in the
+  `PlanetC<P>` component on the source entity; it can be added to
+  the source's frame entity at registration.
+- A body's `TranslationalStateC<P>` reads its phantom from its
+  parent frame's planet marker. For root-integrated bodies, the
+  parent is the root frame entity carrying the singleton
+  `Frame<RootInertial>` marker; the body's state types as
+  `TranslationalStateC<RootInertial>`.
+- For `IntegSourceC(Some(earth))` bodies, the parent is Earth's
+  frame entity; the body's state types as
+  `TranslationalStateC<PlanetInertial<Earth>>`.
+
+Sequencing — the typed state lands **after** the frame-tree
+migration, in three steps:
+
+1. **Migrate frame tree** to ECS-native (steps in Section 13
+   below). `TranslationalStateC` stays
+   `<RootInertial>`-tagged with the same documented caveat as
+   today.
+2. **Add `Frame<P>` markers to source frame entities** at
+   registration. Add `Frame<RootInertial>` to the root frame
+   entity. Update `bevy_parity_*` tests if any fail by reaching
+   into a now-typed marker. (Minimal change; just adds info.)
+3. **Type `TranslationalStateC` over its parent frame's planet**
+   — `TranslationalStateC<P: Frame>` parameterized by parent.
+   Compile errors guide the migration of every shift-vs-non-shift
+   site. The shift-site / non-shift-site table from RF.10
+   becomes the type-error punch list:
+
+| Consumer category | Reads               | Phantom needed (post-#263) |
+|-------------------|---------------------|----------------------------|
+| Gravity (shift)   | `body_pos + integ_origin` | `Position<RootInertial>` after `to_inertial` |
+| Relativistic      | same                | same                       |
+| SRP `sun_to_vehicle` | same             | same                       |
+| Solar beta        | same                | same                       |
+| Earth lighting    | same                | same                       |
+| Atmosphere (non-shift) | body's pos in planet's pfix | `Position<PlanetInertial<P>>` directly |
+| Drag velocity     | same                | same                       |
+| LVLH              | body's pos in planet's inertial | same           |
+| Geodetic          | same                | same                       |
+| Orbital elements  | same                | same                       |
+
+The typed-state PR is **a separate landing** — but it does
+*nothing* until the frame-tree ECS migration finishes the
+parent-as-frame-entity work, because that's where the typed
+phantom comes from.
+
+## 12. Tier 3 risk register
+
+For each named Tier 3 test, what could regress under the
+migration and what guards it:
+
+| Test                                | Risk                                                                 | Guard                                                              |
+|-------------------------------------|----------------------------------------------------------------------|--------------------------------------------------------------------|
+| `tier3_apollo8_frame_switch`        | New `commands.entity(...).insert(ChildOf(...))` doesn't preserve absolute body state on reparent (unlike `FrameTree::reparent`, which recomputes relative state). | Step 4 (Section 13): rewrite `frame_switch_system` reads body state via `RelativeFrameState`, computes new relative state explicitly via `rel.relative_state(new_parent, body)`, writes that to `TranslationalStateC` *before* reparenting. Same math as the arena's `reparent`. |
+| `tier3_sim_mars_orbit`              | `FrameRotC` / `FrameAngVelC` writes from `planet_fixed_rotation_system` are not bit-identical to the arena pfix-node writes. | Prototype validates bit-identity for Earth (test `pfix_rot_arena_matches_ecs_after_step`). Mars / Moon use the same code path; risk is identical and small. Add a parallel parity test for Mars during step 3 (Section 13). |
+| `tier3_sim_polar_motion`            | RNP's polar-motion contribution is folded into the matrix produced by `compute_t_parent_this_from_tjt_with_polar`. The new write path takes the same matrix; the ECS-side write must preserve all components. | Same as above — the matrix is opaque; bit-identity carries through. |
+| `tier3_sim_shadow_2a`               | Cross-frame `compute_relative_state` precision through pfix is lost when re-routed through `RelativeFrameState`'s ECS hierarchy walk. | Prototype validates this through `relative_frame_state_matches_arena_through_pfix` (bit-identical via pfix intermediary). The composition math is the same in both paths. |
+
+The prototype's bit-identity tests are the structural protection.
+A stricter check — running the existing Tier 3 tests with
+gravity / integration / frame-switch systems rewritten to read
+through the SystemParams — lands as part of step 4 in Section 13.
+
+## 13. Migration sequencing
+
+Five PRs, each landable independently with a clear exit
+criterion. Steps 1-3 are the frame-tree migration; step 4 is the
+final cutover; step 5 closes the #263 tie-in.
+
+### PR 1 — Land the prototype as additive infrastructure
+
+**Scope:**
+- Components `FrameTransC`, `FrameRotC`, `FrameAngVelC`,
+  `*FrameMarker`, `FrameEntityC`, `PfixFrameEntityC`.
+- `RootFrameEntityR` resource.
+- `RelativeFrameState` SystemParam.
+- Dual-write extensions to `register_*_frames_system`,
+  `sync_*_to_frame_system`, `planet_fixed_rotation_system`.
+- Prototype tests asserting bit-identity (carried over from
+  the study branch).
+
+**Exit:** All existing tests pass. New components and SystemParam
+exposed in `bevy_jeod::prelude` so mission code can adopt them
+incrementally. `FrameTreeR` and the five `*FrameIdC` components
+remain.
+
+**Depends on #263:** No.
+
+### PR 2 — Rewrite mission-facing read paths
+
+**Scope:**
+- Identify any current mission-code consumers of
+  `Res<FrameTreeR>` (most are internal). For each, rewrite to
+  use `RelativeFrameState` / `FrameOrigin`.
+- Add `FrameOrigin` SystemParam.
+- Mark `FrameTreeR` as `#[deprecated]` for mission-code use
+  (with a doc note pointing at `RelativeFrameState`).
+
+**Exit:** No mission-code-shaped consumer reads from
+`FrameTreeR`. Internal systems still do.
+
+**Depends on #263:** No.
+
+### PR 3 — Rewrite internal physics systems
+
+**Scope:**
+- Rewrite `gravity_computation_system`,
+  `integration_system` (per-stage origin interpolation), and any
+  derived-state system that currently calls
+  `frame_origin`/`compute_relative_state` to use the
+  SystemParams.
+- Drop the `IntegFrameIdC` component — bodies' integration frame
+  comes from `Query<&ChildOf>` on the body frame entity.
+- Drop the `Res<FrameTreeR>` parameter from those systems.
+
+**Exit:** All `bevy_parity_*` and Tier 3 tests pass.
+`FrameTreeR` is no longer read by gravity / integration.
+
+**Depends on #263:** No (still using `<RootInertial>`-typed
+state).
+
+### PR 4 — Rewrite `frame_switch_system` and remove `FrameTreeR`
+
+**Scope:**
+- Rewrite `frame_switch_system` to use `commands.entity(frame).insert(ChildOf(...))`
+  + `RelativeFrameState` (as in Section 10).
+- Extend `SourceMutator` to cover all 5 `jeod_sim::source_state`
+  functions.
+- Remove `FrameTreeR` Resource, `RootFrameIdR` Resource, all
+  `*FrameIdC` components, sync systems, despawn observers.
+- Remove `RetiredPfixFrameIdC` (Bevy entity reuse handles the
+  case).
+
+**Exit:** `FrameTreeR` is gone from `bevy_jeod`. All tests pass.
+`jeod_runner` is unchanged.
+
+**Depends on #263:** No.
+
+### PR 5 — Type `TranslationalStateC` over parent frame (#263)
+
+**Scope:**
+- Add `Frame<P>` marker to source frame entities at registration.
+- Add `Frame<RootInertial>` to the root frame entity.
+- Type `TranslationalStateC<P: Frame>` over its parent frame's
+  planet phantom.
+- Migrate every shift-site / non-shift-site consumer per the
+  table in Section 11.
+- Update `RF.10` invariant catalog to reflect the now-structural
+  guarantee for non-shift sites.
+
+**Exit:** `TranslationalStateC<RootInertial>` no longer mis-types
+non-root bodies. `RF.10` upgrades from `partial` to `structural`
+for the consumer table. #263 closes.
+
+**Depends on #263:** This PR *is* #263's resolution for the Bevy
+side.
+
+## 14. Open questions deferred to implementation
+
+These are decisions intentionally left to the implementing PRs;
+the design doesn't preempt them.
+
+- **Reflect derives**: Whether `FrameTransC` etc. need
+  non-opaque `Reflect` (today they're `#[reflect(opaque)]`). If a
+  Bevy inspector workflow needs field-level reflection, switch
+  per-component as needed.
+- **Diagnostic messages**: The exact wording of panic messages
+  in `RelativeFrameState`, frame-switch reparent failures,
+  and missing-FrameEntityC errors. Should follow CLAUDE.md "Fail
+  Loudly" — name the broken assumption, name the input that
+  triggered it, name the fix.
+- **Naming**: `FrameEntityC` vs `FrameEntityRef` vs
+  `BodyFrameRef`. Pick during PR 1.
+- **`SourceMutator` extension shape**: whether the 5
+  `jeod_sim::source_state` functions become methods or stay as
+  free functions over the mutator's components. Pick during
+  PR 4.
+- **`Frame<RootInertial>` marker**: whether to introduce a
+  `RootInertial` marker component, or to use a `Frame<RootInertial>`
+  generic over the existing phantom. Pick during PR 5.
+- **Mass-tree integration**: the existing `MassTree`
+  (`crates/jeod_dynamics`) lives in the runner's `Simulation`
+  and isn't touched by this design. If/when the Bevy adapter
+  gains a parallel mass-tree, the same "ECS-native + arena per
+  consumer" pattern applies.
+- **Stretch SystemParams**: `FrameSwitchHandler`,
+  `RelativeRotationalState`, etc. Not introduced now; add when
+  mission code asks.
+
+---
+
+**Prototype branch**: [`study/268-frame-tree-ecs-native`](https://github.com/simnaut/bevy_jeod/tree/study/268-frame-tree-ecs-native)
+**Prototype tests**: [`tests/prototype_relative_frame_state.rs`](https://github.com/simnaut/bevy_jeod/blob/study/268-frame-tree-ecs-native/tests/prototype_relative_frame_state.rs)
+**Frame-switch sketch**: [`src/frame_param.rs#frame_switch_system_ecs_native_sketch`](https://github.com/simnaut/bevy_jeod/blob/study/268-frame-tree-ecs-native/src/frame_param.rs)
+
