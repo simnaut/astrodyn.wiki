@@ -299,37 +299,79 @@ need a stable mission-facing surface.
 
 ## 7. Internal algorithm sharing
 
-Per the feedback that prompted this design's reframing, **do not
-introduce a `FrameStorage` trait** spanning the runner's arena and
-a Bevy backing store. That shape preserves arena-style APIs in
-mission-code reach, defeating the point of using Bevy.
-
-The right factoring split:
+The factoring split has three layers:
 
 1. **Pure state math** stays in `jeod_frames` unchanged
    (`RefFrameState::incr_left`, `incr_right`, `negate`, plus the
-   underlying `RefFrameTrans` / `RefFrameRot` ops). These are
-   pure functions on `RefFrameState` pairs with no tree storage
-   involved. Both `jeod_runner` (arena) and `bevy_jeod` (ECS
-   hierarchy) reuse them.
+   underlying `RefFrameTrans` / `RefFrameRot` ops). Pure functions
+   on `RefFrameState` pairs with no tree storage involved. Both
+   consumers reuse them.
 2. **Tree-walking algorithms** (`compose_to_ancestor`,
-   `common_ancestor`, `compute_relative_state`, `reparent`) are
-   **rewritten natively per consumer**:
-   - `jeod_runner`: keeps the arena impls as today (no change).
-   - `bevy_jeod`: walks `Query<&ChildOf>` plus
-     `Query<(&FrameTransC, &FrameRotC, &FrameAngVelC)>` directly.
-     The prototype's `RelativeFrameState::compose_to_ancestor` is
-     ~20 lines, calling pure-state math on each step.
-3. **Optional thin trait**: only land if it stays *invisible to
-   mission code*. The prototype declined to introduce one — the
-   ~20-line native implementation is small enough that the
-   duplication cost is lower than the cost of the trait surface
-   intruding on Bevy ergonomics.
+   `common_ancestor`, `compute_relative_state`) are **factored over
+   a thin internal `FrameStorage` trait** in
+   `jeod_frames::frame_storage`, generic over the storage's `Id`
+   type. One implementation; each backend implements the trait:
+   - `jeod_runner`'s arena: `impl FrameStorage for FrameTree {
+     type Id = FrameId; … }` (unchanged signatures elsewhere).
+   - `bevy_jeod`'s `RelativeFrameState` `SystemParam`:
+     `impl FrameStorage for RelativeFrameState<'_, '_> { type Id =
+     Entity; … }`. Internally walks `Query<&ChildOf>` + the new
+     state-component queries; from the trait's perspective, "give
+     me the parent of this id" is the same operation either way.
+3. **Mutation (`reparent`) stays native per consumer.** The arena
+   does it directly; the Bevy adapter does it via `commands.entity(child).insert(ChildOf(p))`.
+   These don't share an abstraction cleanly (deferred Commands vs
+   direct mutation), and the prototype's experiment confirmed the
+   read-only trait is the right scope.
 
-The runner's arena code is unchanged. The runner does not depend
-on Bevy. Both consumers share the pure-state math; neither shares
-tree-walking. This satisfies the three-layer rule and keeps each
-consumer's API surface idiomatic to its own world.
+### Why the trait, after initially declining it
+
+The prototype first reimplemented `compose_to_ancestor` /
+`common_ancestor` / `compute_relative_state` natively in
+`bevy_jeod`'s SystemParam (~80 lines). A follow-on experiment
+(commit
+[`2b0a8ab`](https://github.com/simnaut/bevy_jeod/commit/2b0a8ab))
+factored those three algorithms behind `FrameStorage` and verified
+the outcome:
+
+- `bevy_jeod/src/frame_param.rs`: `RelativeFrameState::relative_state`
+  collapses to a one-line delegation
+  (`jeod_sim::frame_compute_relative_state_via_storage(self, from, to)`);
+  the ~80 lines of inline tree-walking helpers (`compose_to_ancestor`,
+  `common_ancestor`, `parent_of`, `state_of`, `depth`) become
+  ~25 lines of `impl FrameStorage` trait methods.
+- `jeod_frames/src/frame_storage.rs`: ~140 lines hosting the trait,
+  the three algorithms, and the arena impl (with two unit tests
+  asserting bit-identity vs. `FrameTree`'s inherent methods).
+- All 4 prototype parity tests stay green: the SystemParam reading
+  through the shared algorithm is bit-identical to the arena's
+  direct read. All 115 `bevy_parity_*` tests stay green.
+
+### Mission-code visibility (none)
+
+The trait is **internal scaffolding**. Mission code never sees it:
+the SystemParam surface is unchanged (`rel.position(from, to)`,
+`rel.relative_state(from, to)`, etc.). The trait lives in the
+implementation behind those methods. The earlier guidance
+forbidding "abstract over arena and ECS so the runner and Bevy
+share code" applies to the *user-facing* surface — making mission
+code call arena-shaped trait methods would defeat the point of
+using Bevy. A trait that lives entirely below the SystemParam
+boundary doesn't have that problem.
+
+### What stays per-consumer
+
+`reparent` (mutation) is per-consumer. Backend-specific
+registration (allocating an arena node vs. spawning an entity),
+despawn cleanup (arena retirement vs. Bevy hierarchy plugin), and
+all `Commands`-mediated operations are native to each backend.
+The trait is only the read-only graph-traversal contract.
+
+The runner's arena code is unchanged in signature. The runner does
+not depend on Bevy. Both consumers share the pure-state math
+**and** the tree-walking algorithms via the trait. This satisfies
+the three-layer rule and keeps each consumer's user-facing API
+surface idiomatic to its own world.
 
 ## 8. `jeod_runner` strategy
 
@@ -554,11 +596,17 @@ final cutover; step 5 closes the #263 tie-in.
 - Components `FrameTransC`, `FrameRotC`, `FrameAngVelC`,
   `*FrameMarker`, `FrameEntityC`, `PfixFrameEntityC`.
 - `RootFrameEntityR` resource.
-- `RelativeFrameState` SystemParam.
+- `FrameStorage` trait + shared `compose_to_ancestor` /
+  `common_ancestor` / `compute_relative_state` algorithms in
+  `jeod_frames::frame_storage`. `impl FrameStorage for FrameTree`
+  in the same module.
+- `RelativeFrameState` SystemParam, `impl FrameStorage` for it,
+  delegating its `relative_state` to the shared algorithm.
 - Dual-write extensions to `register_*_frames_system`,
   `sync_*_to_frame_system`, `planet_fixed_rotation_system`.
 - Prototype tests asserting bit-identity (carried over from
-  the study branch).
+  the study branch), plus the `frame_storage` unit tests asserting
+  the shared algorithm matches `FrameTree`'s inherent methods.
 
 **Exit:** All existing tests pass. New components and SystemParam
 exposed in `bevy_jeod::prelude` so mission code can adopt them
