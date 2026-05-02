@@ -501,6 +501,11 @@ commands.spawn((
 
 ## 4. System Pipeline
 
+> **See also:** [Integration-Groups](./Integration-Groups) — how the
+> Bevy schedule maps to JEOD's `JeodIntegrationGroup` concept; multi-body
+> coordination, multi-stage integrators, and the separate-group escape
+> hatch.
+
 ### Execution Schedule
 
 JEOD's integration loop translates to Bevy's `FixedUpdate` schedule with ordered system

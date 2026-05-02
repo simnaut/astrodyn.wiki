@@ -16,6 +16,7 @@ Anchored at commit [`587e2e7`](https://github.com/simnaut/bevy_jeod/commit/587e2
 
 - **[Strategy](./Strategy)** — architecture, three-layer structure (jeod_*, jeod_sim, bevy_jeod), and phase history (Phases 1–8).
 - **[Type-System](./Type-System)** — phantom-tag pattern primer; how to read compile-time physics errors, add a new frame/scale/quantity, escape hatches.
+- **[Integration-Groups](./Integration-Groups)** — how JEOD's `JeodIntegrationGroup` maps onto Bevy's `FixedUpdate` schedule; multi-stage integrators, multi-body sims, and the escape hatch for separate groups.
 - **[Tier3-Regeneration](./Tier3-Regeneration)** — regenerating Tier 3 reference CSVs in Docker.
 - **[Numerical-Differences](./Numerical-Differences)** — catalogued irreducible differences between bevy_jeod and JEOD outputs, with rationale.
 - **[Earth-Lighting-Validation](./Earth-Lighting-Validation)** — shadow-geometry validation notes for the earth_lighting model.
