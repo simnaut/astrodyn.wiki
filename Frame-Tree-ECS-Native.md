@@ -709,12 +709,293 @@ the design doesn't preempt them.
   generic over the existing phantom. Pick during PR 5.
 - **Mass-tree integration**: the existing `MassTree`
   (`crates/jeod_dynamics`) lives in the runner's `Simulation`
-  and isn't touched by this design. If/when the Bevy adapter
-  gains a parallel mass-tree, the same "ECS-native + arena per
-  consumer" pattern applies.
+  and isn't touched by this design. See Section 15 for the
+  articulated-bodies extension covering mass composition,
+  force/torque routing, and attach/detach in detail.
 - **Stretch SystemParams**: `FrameSwitchHandler`,
   `RelativeRotationalState`, etc. Not introduced now; add when
   mission code asks.
+
+## 15. Articulated-bodies extension (beyond #268's core scope)
+
+Issue #268's primary scope is the simulator's coordinate-frame
+hierarchy. Mission code that builds vehicles with articulated
+sub-assemblies — a robotic arm, a deployable boom, a docking
+adapter, a separating booster — needs four things to work
+end-to-end:
+
+1. Body-fixed sub-trees (kinematic).
+2. Mass / inertia composition through the chain.
+3. Force / torque routing through the chain.
+4. Attach / detach at runtime, including momentum conservation.
+
+Only #1 is part of #268's migration. The other three are dynamics
+work that lands separately. This section sketches how each lands
+under the ECS-native shape so reviewers can confirm the design
+doesn't paint future work into a corner. Where the existing
+codebase has working pieces, this section cites them; where it
+doesn't, it flags the gap as future work.
+
+### 15.1 Body-fixed sub-trees (kinematic) — solved by #268
+
+Each member of an articulated assembly becomes a frame entity,
+parented through `ChildOf`:
+
+```
+root.frame (InertialFrameMarker)
+  └─ vehicle.frame.body (BodyFrameMarker)         ← TranslationalStateC integrates here
+       └─ vehicle.frame.structural                ← rigid offset to geometric origin
+            └─ arm.frame.base                     ← rigid mount point on vehicle
+                 └─ arm.frame.joint_1             ← varies with joint 1 angle
+                      └─ arm.frame.link_1         ← rigid link length
+                           └─ arm.frame.joint_2
+                                └─ ...
+                                     └─ arm.frame.end_effector
+```
+
+- **Fixed offsets** (vehicle→structural, structural→arm-base,
+  joint→link): `FrameTransC` and `FrameRotC` written once at
+  registration, never touched. No per-tick system reads or writes.
+- **Variable joints**: a per-joint state component (e.g., `JointStateC
+  { angle: f64, axis: DVec3, rate: f64 }`) plus a
+  `joint_kinematics_system` that writes `FrameRotC` from the joint
+  state each tick — the same pattern `planet_fixed_rotation_system`
+  uses today for pfix frames. `FrameAngVelC` from joint rate, if
+  velocity composition matters downstream.
+- **End-effector pose in any reference frame** is just
+  `rel.position(reference_frame, end_effector_frame)`. The
+  `compose_to_ancestor` walk traverses the entire chain via
+  `incr_left`; the precision properties are the same as the
+  4-level test in `frame_tree.rs` (~1e-13 position, 1e-14 rotation).
+- **Cycle detection**: Bevy's hierarchy plugin rejects
+  `ChildOf` insertions that would create a cycle, mirroring
+  `FrameTree::reparent`'s `assert!(!is_descendant_of)`.
+
+No new infrastructure beyond what #268 already lands.
+
+### 15.2 Mass / inertia composition
+
+**Status today**: fully implemented in `crates/jeod_dynamics/src/mass_body.rs`,
+arena-shaped (`MassTree { nodes: Vec<MassBody>, parent:
+Vec<Option<MassBodyId>>, children: Vec<Vec<MassBodyId>> }`). Owned
+by `Simulation::mass_tree: Option<MassTree>` in the runner;
+**no Bevy-side equivalent**. The Bevy adapter exposes
+`MassPropertiesC` snapshots on individual entities but never
+recomposes through a tree.
+
+The composition algorithm is parallel-axis (Steiner) — same shape
+as `compose_to_ancestor` for the frame tree, just with `inertia`
+and `mass × offset²` instead of position/rotation:
+
+```rust
+// jeod_dynamics::mass_body, paraphrased:
+fn calc_composite_inertia(&mut self, id: MassBodyId) {
+    let cm = self.nodes[id].composite_properties.position;
+    let core_offset = core.position - cm;
+    let mut composite_inertia = core.inertia + point_mass_inertia(core.mass, core_offset);
+
+    for &child_id in self.children[id] {
+        let child_offset = child.composite_wrt_pstr.position - cm;
+        let t = child.structure_point.t_parent_this;
+        let rotated_inertia = t.transpose() * child.composite_properties.inertia * t;
+        composite_inertia += rotated_inertia + point_mass_inertia(child.composite_properties.mass, child_offset);
+    }
+    self.nodes[id].composite_properties.inertia = composite_inertia;
+}
+```
+
+**ECS-native shape**: a `composite_mass_system` that walks the
+`ChildOf` hierarchy bottom-up (post-order) and writes
+`MassPropertiesC` to each parent from its children's composite
+masses. Two design choices:
+
+- **Reuse the frame-tree hierarchy.** Composite mass walks the same
+  `ChildOf` edges as `RelativeFrameState`, sharing topology
+  with the frame tree. Saves a parallel hierarchy. Risk: bodies
+  whose mass-tree topology differs from frame-tree topology (a
+  mass-coupled deployment that doesn't reparent its frame, or vice
+  versa) need a tiebreaker.
+- **Parallel `MassChildOf` relation.** A separate Bevy relation
+  (`MassChildOf(Entity)`) lets mass topology evolve independently.
+  More plumbing, more flexibility.
+
+The natural first cut is to reuse `ChildOf` and only introduce
+`MassChildOf` if a real scenario demands divergence. The
+existing `tier3_mass_attach_detach` test would protect either
+choice.
+
+The `FrameStorage` trait pattern (Section 7) has a direct analogue
+here: a `MassStorage` trait abstracting "give me the mass + offset
+of node `id`" lets the composition algorithm move from
+`jeod_dynamics::MassTree` (arena) to a Bevy `MassPropertiesC` query
+(ECS) without rewriting the math.
+
+**Risk**: low. The algorithm is well-tested in the runner; the
+ECS port is a mechanical translation.
+
+### 15.3 Force / torque routing through articulated chains
+
+**Status today**: not implemented in either runner or Bevy. Each
+body's forces and torques are computed independently and integrated
+against its own composite mass; child forces don't propagate to
+the parent's equation of motion. JEOD's `DynBody::collect_forces_from_children()`
+is the reference for what's missing.
+
+This is the largest open dynamics gap, and the most independent of
+#268. The frame tree provides the transforms needed to rotate child
+forces into the parent's structural frame; the ECS-native shape
+makes that rotation a `RelativeFrameState`-mediated transform. But
+the *act* of accumulating forces upward is new logic that lands as
+a separate system (and likely a separate issue).
+
+**ECS-native shape**: a `parent_force_accumulation_system` running
+after `force_collection_system` and before `integration_system`,
+walking the `ChildOf` hierarchy leaves→root:
+
+```rust
+// Sketch — not implemented anywhere yet.
+fn parent_force_accumulation_system(
+    rel: RelativeFrameState,
+    mut bodies: Query<(Entity, &FrameEntityC, &mut TotalForceC, &mut Torque...)>,
+    children_query: Query<&Children>,
+) {
+    // Topo-sort entities by depth (leaves first), then for each
+    // child accumulate its TotalForceC into its parent's TotalForceC
+    // after rotating the force into the parent's structural frame
+    // via `rel.relative_state(parent_frame, child_frame).rot.t_parent_this`.
+}
+```
+
+**Open questions** (to be resolved in the dynamics issue, not here):
+
+- Does the accumulation respect joint constraints (only forces along
+  free DOFs propagate; constrained components show up as joint
+  reaction forces)?
+- Where do constraint / joint torques (spring, damper, revolute joint
+  at angle θ with rate dθ/dt) come from? JEOD has no built-in
+  representation; mission code applies them as `ExternalTorqueC` on
+  the appropriate body. Is that good enough, or do we need a
+  joint-constraints model?
+- Featherstone or composite-rigid-body? Both are tractable on top of
+  the ECS hierarchy; the choice affects performance, not whether
+  the design works.
+
+**Risk**: medium. The algorithm itself is well-understood; the
+JEOD invariants for kinematic-chain dynamics aren't ported, so we'd
+be writing fresh code rather than translating. Bounded by
+Tier-3-style tests against either JEOD output (where chained
+configurations exist) or analytical solutions.
+
+### 15.4 Attach / detach at runtime
+
+**Status today**: partial.
+
+- **Runner**: `attach_subtree_aligned` + `combine_states_at_attach`
+  conserve momentum across attach. `detach_subtree` populates a
+  `DetachedSubtreeState { composite_position, composite_velocity,
+  composite_attitude, composite_ang_vel_body }` that propagates
+  ballistically via `step_ballistic`.
+- **Bevy**: `AttachEvent` / `DetachEvent` Messages exist;
+  `staging_system` calls `MassTree::attach` / `detach` and syncs
+  `MassPropertiesC`. **No momentum conservation**, **no
+  detached-subtree tracking**, and **no frame-tree mutation** — the
+  child's `BodyFrameIdC` continues to point at its old arena node.
+
+**ECS-native shape under #268**: this is where the design pays the
+biggest dividend. Frame-tree mutation collapses to a single
+hierarchy operation, and the existing runner logic ports cleanly.
+
+```rust
+// On AttachEvent { child, parent, offset, t_parent_child }:
+//
+// 1. Frame tree (#268): reparent the child's frame entity.
+commands.entity(child_frame_entity).insert(ChildOf(parent_frame_entity));
+//    Bevy's hierarchy plugin updates Children automatically.
+//    The child's frame entity must be re-pinned with the new
+//    structural offset:
+commands.entity(child_frame_entity).insert(FrameTransC { position: offset, .. });
+commands.entity(child_frame_entity).insert(FrameRotC { t_parent_this: t_parent_child, .. });
+//
+// 2. Mass tree (15.2): port from runner — mass_tree.attach(child_id, parent_id, offset, t_parent_child)
+//    becomes a system that walks the ChildOf hierarchy and recomputes
+//    composite mass bottom-up.
+//
+// 3. Momentum conservation (port `combine_states_at_attach`):
+//    cache the parent's pre-attach RotationalStateC + child's pre-attach
+//    SixDofState; compute the new composite rotational state preserving
+//    angular momentum about the new composite CoM. Write back to the
+//    parent body entity.
+//
+// 4. If the child was previously a DetachedSubtreeState (subtree free
+//    flight), drop that component on the child entity.
+
+// On DetachEvent { child }:
+//
+// 1. Capture pre-detach inertial state of the child via
+//    rel.relative_state(root_frame, child_frame_entity)
+//    + the child's own RotationalStateC.
+// 2. Reparent the child's frame entity to the root frame:
+commands.entity(child_frame_entity).insert(ChildOf(root_frame_entity));
+//    or to a "free-floating debris" parent, depending on what the
+//    mission wants.
+// 3. Insert a DetachedSubtreeStateC component on the child entity
+//    carrying the captured pos/vel/attitude/ang_vel for ballistic
+//    propagation.
+// 4. Mass tree: mass_tree.detach(child_id) recomputes parent
+//    composite mass bottom-up.
+// 5. Adjust the parent's composite-CoM-shift bookkeeping (the
+//    `ω × Δr_struct` correction the runner already does).
+```
+
+**The frame-tree half is one line each**
+(`commands.entity(...).insert(ChildOf(...))`). The mass-tree and
+momentum-conservation halves port the runner's existing logic
+into systems that read / write Bevy components. The
+`DetachedSubtreeState` becomes a `DetachedSubtreeStateC` Component
+on the detached entity, integrated forward by a `step_detached_system`
+(direct port of `step_ballistic`).
+
+**Risk**: low for the frame-tree half, low-medium for the mass-tree
++ momentum half (mechanical port of tested runner code).
+
+**Test protection**: `tier3_mass_attach_detach` is the existing
+runner-side test. The Bevy port would need a `bevy_parity_mass_attach_detach`
+test that exercises the message handler end-to-end.
+
+### What this section deliberately does not solve
+
+These are explicitly *not* part of #268 and would land as separate
+issues:
+
+- **Constraint / joint forces** — springs, dampers, revolute joints at
+  configured angles with constraint reaction forces. JEOD has no
+  built-in primitives; mission code applies these via
+  `ExternalForceC` / `ExternalTorqueC` today. A future issue could
+  introduce a `JointForceC` or similar.
+- **Inverse kinematics / trajectory generation** for arms. Mission-
+  code concern; out of physics scope.
+- **Multi-body contact** beyond the existing ground-contact model
+  (#88). Separate issue.
+- **Sensor frames as named ports on bodies** (JEOD `MassPoint`s).
+  Naturally maps to frame entities under the body, but the
+  ergonomic surface for declaring them ("body X has a sensor port
+  named `nav_camera` 1.2m forward of CoG") is its own design. Not
+  load-bearing for #268.
+
+### Summary
+
+| Subsystem | Solved by #268? | Risk under ECS-native shape |
+|-----------|-----------------|------------------------------|
+| 15.1 body-fixed kinematic chain | **Yes** — direct application of frame-tree migration | None |
+| 15.2 mass / inertia composition | No (separate dynamics issue) | Low — mechanical port of runner-tested algorithm |
+| 15.3 force / torque routing | No (separate dynamics issue) | Medium — fresh code; well-understood physics |
+| 15.4 attach / detach + momentum | Partial (frame-tree half is a one-liner) | Low — runner has it; ECS port is mechanical |
+
+The frame-tree migration is a prerequisite for clean attach/detach
+and a strong fit for body-fixed kinematic chains, but it does not
+itself implement chain dynamics. The path forward is plausible:
+each piece either ports existing tested code or maps to a small
+new system on top of the ECS hierarchy.
 
 ---
 
