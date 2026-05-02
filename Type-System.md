@@ -86,7 +86,9 @@ messages.
 
 | Tag | Meaning |
 |-----|---------|
-| `Inertial` | Earth-centered inertial (J2000) |
+| `RootInertial` | The simulation's unique root inertial frame |
+| `PlanetInertial<P>` | A particular planet's inertial frame (centered on `P`'s CoM, non-rotating) |
+| `IntegrationFrame` | A body's integration frame; only convertible to `RootInertial` via the `IntegOrigin` shift API (issue #255 / `RF.10`) |
 | `Ecef` | Earth-centered Earth-fixed (rotates with Earth) |
 | `PlanetFixed<P>` | Generic planet-fixed frame parameterized by planet `P` (`Earth`, `Moon`, `Mars`, `Sun`, …) |
 | `BodyFrame<V>` | Body-fixed frame of a vehicle `V` |
@@ -94,6 +96,14 @@ messages.
 | `Lvlh<Chief>` | Local Vertical / Local Horizontal frame relative to a chief body |
 | `Ned<Chief>` | North-East-Down topocentric frame relative to a chief body |
 | `SelfRef` | "Same frame as the carrier" — used by Components that store a quantity expressed in their own entity's frame |
+
+`RootInertial`, `PlanetInertial<P>`, and `IntegrationFrame` are
+deliberately *kind-distinct* phantoms (issue #255 / `RF.10`). Body
+integration-frame state cannot silently flow into root-inertial-only
+consumers (gravity, SRP, relativistic corrections); the only safe
+transition is via `IntegOrigin::shift`. See `docs/JEOD_invariants.md`
+row `RF.10` for which call sites are structurally guarded vs
+convention-only.
 
 Frame phantoms only exist at the type level; they have no runtime representation.
 
@@ -250,66 +260,149 @@ zero-cost marker traits whose only purpose is to carry a tailored
 fails. The error then renders in physics language instead of as a generic
 "trait not implemented" wall.
 
-### Frame mismatch on `+` / `-`
+### 5.1 Cheat sheet: what the type system catches
+
+| Guard | What it catches | Mechanism |
+|-------|-----------------|-----------|
+| Dimensional mismatch | `Position + Mass` etc. | `Qty3`'s `Add`/`Sub` requires matching dimension `D` (uom-native) |
+| Frame mismatch | `Position<Ecef> + Position<RootInertial>` | `CompatibleFrames<Fl, Fr>` bound on `Add`/`Sub`/`+=`/`-=` — ✓ custom diagnostic |
+| Time-scale separation | `SecondsSince<TAI> - SecondsSince<TT>` | `SecondsSince<S>` has no `Add`/`Sub` impl (structural) |
+| Quaternion layout | `ScalarFirst` ↔ `ScalarLast` confusion | distinct phantom-tagged types on `Quat<L, T>` |
+| Quat transform convention | `LeftTransform` ↔ `RightTransform` confusion | distinct types |
+| Normalization witness | Raw `Quat` where unit required | `NormalizedQuat<L, T>` is a separate type from `Quat<L, T>` |
+| `FrameTransform` composition | `A→B ∘ C→D` with `B≠C` | type identity (only composes when inner frames align) |
+| Cross-dimension `*` / `/` | Output dim must unify with target | `typenum::Sum` / `Diff` on `Mul<Quantity>` / `Div<Quantity>` impl bounds |
+| Inertial-flavor distinction | Body-integration state into root-inertial consumer | `RootInertial` / `PlanetInertial<P>` / `IntegrationFrame` are kind-distinct phantoms (`RF.10`) |
+
+The frame-mismatch row carries an active
+`#[diagnostic::on_unimplemented]` message that fires when the marker
+bound fails. The other rows are enforced *structurally* — the type
+identities themselves refuse the operation, and the resulting "trait
+not implemented" or "mismatched types" error is already informative
+without further decoration.
+
+### 5.2 Frame mismatch on `+` / `-`
 
 ```rust
-let a: Position<Inertial> = ...;
+let a: Position<RootInertial> = ...;
 let b: Position<Ecef> = ...;
 let _ = a + b; // ← error
 ```
 
 ```text
-error: cannot combine values in frame `Inertial` with values in frame `Ecef`
-   = note: apply a `FrameTransform<Ecef, Inertial>` (or its inverse) to bring
+error: cannot combine values in frame `RootInertial` with values in frame `Ecef`
+   = note: apply a `FrameTransform<Ecef, RootInertial>` (or its inverse) to bring
            both operands into the same frame before combining
 ```
 
-### Bare f64 where a typed quantity is expected
+### 5.3 `FrameTransform` composition mismatch
 
 ```rust
-fn altitude_check(altitude: Length) { ... }
-altitude_check(400_000.0); // ← error
+let r_eci_to_ecef:  FrameTransform<RootInertial, Ecef>        = ...;
+let r_lvlh_to_body: FrameTransform<Lvlh<Iss>, BodyFrame<Iss>> = ...;
+let _bad = r_eci_to_ecef * r_lvlh_to_body;  // ← compile error
 ```
 
-```text
-error: bare `f64` is not a `Length` — attach a unit with `F64Ext`
-   = note: use `.m()`, `.km()`, `.cm()`, `.mm()`, `.ft()`, `.mi()`, or `.nmi()`
-           to produce a `Length`
-```
+The `Mul` impl on `FrameTransform<A, B>` only typechecks against
+`FrameTransform<B, C>`, producing `FrameTransform<A, C>`. Composing
+`<RootInertial, Ecef>` with `<Lvlh<Iss>, BodyFrame<Iss>>` is rejected
+because `Ecef ≠ Lvlh<Iss>`. Likewise, `FrameTransform::<A, B>::identity()`
+is only defined for `A = B`.
 
-Fix: `altitude_check(400.0.km())`.
-
-### Quaternion convention mismatch
+### 5.4 Time-scale separation
 
 ```rust
-let q_glam: Quat<ScalarLast, LeftTransform> = ...;
-let q_jeod: Quat<ScalarFirst, LeftTransform> = q_glam; // ← error
+let t_tai: SecondsSince<TAI> = SecondsSince::from_seconds(0.0);
+let t_tt:  SecondsSince<TT>  = SecondsSince::from_seconds(0.0);
+let _bad = t_tai - t_tt;  // ← compile error
 ```
 
-```text
-error: quaternion layout mismatch: expected `ScalarFirst`, found `ScalarLast`
-   = note: use `.to_scalar_first()` or `.to_scalar_last()` to convert
-           between layouts
-```
-
-### Vector × Vector ambiguity
+`SecondsSince<S>` deliberately has no `Add`/`Sub` impl across distinct
+scales. To combine scales, route through a `TimeConverter`:
 
 ```rust
-let r: Position<Inertial> = ...;
-let v: Velocity<Inertial> = ...;
-let _ = r * v; // ← error: ambiguous
+let t_tt_converted = TimeConverter::TAI_TO_TT.apply(t_tai);
+let dt = t_tt_converted.as_seconds() - t_tt.as_seconds();
 ```
 
-```text
-error: two `Qty3`s cannot be multiplied componentwise
-   = note: use `.dot(other)` for scalar product (returns a scalar) or
-           `.cross(other)` for vector product (returns a `Qty3`)
+### 5.5 Normalization witness
+
+```rust
+fn apply_rotation(q: NormalizedQuat<ScalarFirst, LeftTransform>) { ... }
+
+let raw_jeod = JeodQuat::from_array([1.0, 0.5, 0.0, 0.0]);  // not unit-norm
+let q: Quat<ScalarFirst, LeftTransform> = Quat::new(raw_jeod);
+apply_rotation(q);  // ← compile error: expected NormalizedQuat, found Quat
 ```
 
-The full set of custom diagnostics is in
-`crates/jeod_quantities/src/diagnostics.rs`. New ones should follow the same
-pattern: zero-cost marker trait, `#[diagnostic::on_unimplemented]` message in
-physics language, the `note:` suggesting the corrective API.
+`Quat<L, T>` and `NormalizedQuat<L, T>` are distinct types. APIs that
+need a unit quaternion take `NormalizedQuat<L, T>`; callers must
+construct via `NormalizedQuat::new(q)?` (validates `|q| − 1 < 1e-12`)
+or `NormalizedQuat::renormalize(q)` (forces `|q| = 1`).
+
+### 5.6 Inertial-flavor distinction
+
+```rust
+fn gravity_pull(r_root: Position<RootInertial>) -> Acceleration<RootInertial> { ... }
+
+let r_integ: Position<IntegrationFrame> = ...;
+let _bad = gravity_pull(r_integ);  // ← compile error
+```
+
+`IntegrationFrame` is a kind-distinct phantom from `RootInertial`. The
+only safe transition is `body.trans.to_inertial(&integ_origin)`, the
+documented `IntegOrigin` shift API applied at *shift sites* only. See
+`RF.10` in `docs/JEOD_invariants.md` for which call sites are
+structurally guarded vs convention-only and why each consumer falls
+into one or the other.
+
+### 5.7 Vector × Vector ambiguity
+
+```rust
+let r: Position<RootInertial> = ...;
+let v: Velocity<RootInertial> = ...;
+let _ = r * v; // ← compile error
+```
+
+There is no `Mul<Qty3<D2, F>>` impl for `Qty3<D1, F>`, so the compiler
+rejects the multiply. Use `.dot(other)` for the scalar product
+(`Position · Velocity → Quantity<m²/s>`) or `.cross(other)` for the
+vector product. Today this surfaces as the default "no `Mul` impl"
+message; the `NoVectorVectorMul` diagnostic in `diagnostics.rs` is
+scaffolding for a future tailored hint (see §5.8).
+
+### 5.8 Scaffolded but not yet wired
+
+For each of the following, the `#[diagnostic::on_unimplemented]`
+message in `diagnostics.rs` is in place but no impl in the workspace
+currently uses the trait as a `where` bound. Today these operations
+either compile (because no enforcing impl exists) or produce the stock
+"mismatched types" / "trait not implemented" error rather than the
+tailored hint:
+
+- `IntoLength`, `IntoAngle`, `IntoGravParam` — would activate if a
+  function signature took `impl IntoLength` instead of `Length`.
+  Today, passing a bare `f64` where a `Length` is expected produces
+  uom's stock "mismatched types" error.
+- `CompatibleTimeScales` — `SecondsSince<S>` has no cross-scale
+  arithmetic to constrain (the time-scale guard is structural today,
+  per §5.4).
+- `CompatibleQuatLayouts`, `CompatibleQuatTransforms` — the
+  layout/transform guards are structural too: `Quat<ScalarFirst, _>`
+  and `Quat<ScalarLast, _>` are distinct types, so cross-layout
+  operations are rejected by type identity rather than by a marker
+  bound.
+- `RequiresNormalizedQuat` — APIs take `NormalizedQuat` directly
+  (per §5.5), so the bound never fires.
+- `InertialOnly` — earmarked for "this op needs root-inertial input"
+  diagnostics.
+- `NoVectorVectorMul` — earmarked for the `r * v` case above.
+
+These scaffolds let a future contributor flip on an active guard
+without touching call sites — the diagnostic message is already in
+place. New scaffolds should follow the same pattern: zero-cost marker
+trait, `#[diagnostic::on_unimplemented]` message in physics language,
+the `note:` suggesting the corrective API.
 
 ## 6. Runtime escape hatches
 
