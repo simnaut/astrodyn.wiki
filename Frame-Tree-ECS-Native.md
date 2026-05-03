@@ -1208,6 +1208,141 @@ itself implement chain dynamics. The path forward is plausible:
 each piece either ports existing tested code or maps to a small
 new system on top of the ECS hierarchy.
 
+## Appendix A — Open work register
+
+This appendix enumerates every item the design doc flags as
+unimplemented (in either the runner or the Bevy adapter) or
+deliberately out of scope for #268, and maps each to an existing
+tracker issue where one exists. It exists so that "things this
+design assumes will be done elsewhere" don't quietly fall on the
+floor when implementation begins.
+
+Status legend:
+- **#268** — delivered by the migration in Section 13 (PR 1–5).
+- **Tracked** — open issue exists; cite the number.
+- **Untracked** — flagged here, no open issue covers it; needs a
+  new issue or has to bundle into an adjacent one.
+- **Out of scope (no tracker needed)** — explicitly deferred,
+  not on any near-term roadmap.
+
+### A.1 Items delivered by the #268 migration itself
+
+These are the deliverables of Section 13's PR sequence. All
+tracked under issue #268; no separate trackers needed.
+
+| Item | Section | Status |
+|------|---------|--------|
+| `FrameTransC`, `FrameRotC`, `FrameAngVelC` components | 5, 13 PR 1 | #268 |
+| `*FrameMarker` marker components | 5, 13 PR 1 | #268 |
+| `FrameEntityC`, `PfixFrameEntityC`, `RootFrameEntityR` | 5, 13 PR 1 | #268 |
+| `FrameStorage` trait + shared algorithms in `jeod_frames::frame_storage` | 7, 13 PR 1 | #268 |
+| `RelativeFrameState` `SystemParam` | 6, 13 PR 1 | #268 |
+| `FrameOrigin` `SystemParam` | 6, 13 PR 2 | #268 |
+| Dual-write extensions to existing registration / sync / pfix-rotation systems | 9, 13 PR 1 | #268 |
+| Rewrite `gravity_computation_system` / `integration_system` to drop `FrameTreeR` reads | 9, 13 PR 3 | #268 |
+| Rewrite `frame_switch_system` to use `commands.entity(...).insert(ChildOf(...))` | 10, 13 PR 4 | #268 |
+| Extend `SourceMutator` to cover `jeod_sim::source_state`'s 5 functions | 6, 13 PR 4 | #268 |
+| Remove `FrameTreeR` Resource, `RootFrameIdR`, all `*FrameIdC` components, sync systems, despawn observers | 9, 13 PR 4 | #268 |
+
+### A.2 Items #268 *enables* but doesn't deliver — typed state
+
+| Item | Section | Status |
+|------|---------|--------|
+| `Frame<P>` markers on source frame entities + `Frame<RootInertial>` on root | 11, 13 PR 5 | **Tracked: [#263](https://github.com/simnaut/bevy_jeod/issues/263)** |
+| `TranslationalStateC<P>` typed over parent frame's planet | 11, 13 PR 5 | **Tracked: #263** |
+| Migration of every shift-vs-non-shift consumer per the RF.10 table | 11, 13 PR 5 | **Tracked: #263** |
+| RF.10 catalog upgrade from `partial` to `structural` for non-shift sites | 11, 13 PR 5 | **Tracked: #263** |
+
+PR 5 of #268's migration is effectively the resolution path for
+#263's Bevy-component-genericity items.
+
+### A.3 Items in the articulated-bodies extension (Section 15)
+
+These extend the design beyond #268's core scope. Some are
+tracked; several are not.
+
+| Item | Section | Status |
+|------|---------|--------|
+| Body-fixed kinematic chains (frame entities + `ChildOf` chains) | 15.1 | #268 (no separate work needed beyond migration) |
+| `joint_kinematics_system` writing variable-joint `FrameRotC` from joint state | 15.1 | **Untracked** — small system; bundle into the mission-code recipe issue or open new |
+| Bevy-side mass-tree (frames-as-entities for mass) — `MassChildOf` relation, mass-side queries | 15.2 | **Untracked** — substantive new issue |
+| `MassPointRef(Entity)` back-pointer (mirrors `BodyRefFrame::mass_point`) | 15.2 | **Untracked** — bundle into mass-tree issue |
+| `MassStorage` trait (analogue of `FrameStorage`) + `composite_mass_system` | 15.2 | **Untracked** — bundle into mass-tree issue |
+| Two attach paths in Bevy adapter (full vs kinematic-only) | 15.2, 15.4 | **Tracked: [#198](https://github.com/simnaut/bevy_jeod/issues/198) + [#206](https://github.com/simnaut/bevy_jeod/issues/206)** for the kinematic-only path; full-attach gaps untracked (see below) |
+| Composite-rigid-body propagation (`propagate_state_from_root_system`, port of `DynBody::propagate_state_from_structure`) | 15.3 | **Untracked** — substantive new issue |
+| `wrench_aggregation_system` (port of `BodyWrenchCollect` / `BodyForceCollect`) | 15.3 | **Untracked** — bundle into composite-rigid-body issue |
+| Bevy port of `combine_states_at_attach` (momentum conservation across attach) | 15.4 | **Untracked** — substantive new issue |
+| `DetachedSubtreeStateC` Component + `step_detached_system` (port of `step_ballistic`) | 15.4 | **Untracked** — bundle into momentum-conservation issue or open separately |
+| Frame-tree mutation in attach handler (Bevy `staging_system` does not currently touch `FrameTreeR`) | 15.4 | #268 (PR 4 frame-switch rewrite covers this once `FrameTreeR` is removed) |
+| **Integrator reset on attach** (GJ / ABM4 stale-bootstrap on topology change) — JEOD-precedent gap | 15.4 | **Untracked — NEW GAP surfaced from JEOD precedent**; needs an issue and a `bevy_parity_mass_attach_detach_with_gj` test |
+| `bevy_parity_mass_attach_detach` parity test | 15.4 | **Untracked** — bundle with momentum-conservation issue |
+
+### A.4 Items deliberately out of scope (no tracker needed)
+
+These are explicitly deferred in the design doc, with rationale.
+Listed so the gaps are visible; not requesting trackers.
+
+| Item | Where flagged | Notes |
+|------|---------------|-------|
+| Constraint / joint forces (springs, dampers, revolute joints with reaction forces) | 15.5 | JEOD has zero stable-model joint primitives; the experimental constraints model (`models/experimental/constraints/`) is an unfinished fuel-slosh stub. Mission code applies joint-equivalent forces via `ExternalForceC` / `ExternalTorqueC`. |
+| Featherstone or articulated-body-algorithm dynamics | 15.3 | JEOD precedent decides this — composite-rigid-body only. |
+| Slosh-style constrained-pendulum module | 15.3, 15.5 | A future module on top of composite-rigid-body, following JEOD's experimental pattern, if anyone needs it. |
+| Inverse kinematics / trajectory generation for arms | 15.5 | Mission-code concern, not physics scope. |
+| Multi-body contact beyond ground-contact ([#88](https://github.com/simnaut/bevy_jeod/issues/88)) | 15.5 | Tier 3 ground-contact landed in #88; further multi-body contact is a separate dynamics workstream. |
+| Sensor frames as named ports on bodies (JEOD `MassPoint` with names) | 15.5 | Maps naturally to frame entities under the body, but the ergonomic surface for declaring named ports is its own design. |
+| `BodyRefFrame::mass_point` back-pointer in the **runner** (currently absent — runner uses `Vec<MassPoint>`, not a sub-tree) | 15.2 | Discovered while reading JEOD; runner-side limitation, not on the Bevy adapter critical path. |
+
+### A.5 PR-implementation-time decisions (Section 14)
+
+These are choices the design doc explicitly leaves to the
+implementing PR rather than committing up front. None need
+trackers — they're resolved when the PR lands.
+
+- Reflect derive style (`#[reflect(opaque)]` vs field-level)
+- Exact wording of panic / diagnostic messages (must follow
+  CLAUDE.md "Fail Loudly")
+- Component naming (`FrameEntityC` vs `FrameEntityRef` vs
+  `BodyFrameRef`; `*Marker` suffix vs other conventions)
+- Whether `SourceMutator` extension uses methods or free functions
+- Shape of the `Frame<RootInertial>` marker (component vs phantom)
+- Stretch SystemParams (`FrameSwitchHandler`,
+  `RelativeRotationalState`, …): added on demand only
+
+### A.6 Adjacent open issues that may close together with #268's articulated extensions
+
+Not direct gaps, but worth surfacing because the implementing PRs
+may bundle:
+
+| Issue | Title | Why it touches this design |
+|-------|-------|----------------------------|
+| [#198](https://github.com/simnaut/bevy_jeod/issues/198) | Implement frame-attached body integration (Phase 5 DB.13–DB.21 deferred invariants) | Closes the kinematic-only attach path (JEOD's `attach_to_frame`). Issue body cites `SIM_dyncomp RUN_attach_to_ref_frame` cross-validation. |
+| [#206](https://github.com/simnaut/bevy_jeod/issues/206) | Implement reference-frame attachment (SIM_ref_attach parity) | Same workstream as #198; #206's body explicitly notes "likely a single PR can close B1.1 + B1.9". |
+| [#199](https://github.com/simnaut/bevy_jeod/issues/199) | Support dynamic body-action lifecycle (SIM_removable_body_action parity) | Touches the attach/detach API surface (Bevy `Commands`-based body-action insertion). |
+| [#163](https://github.com/simnaut/bevy_jeod/issues/163) | Pre-1.0 API audit of jeod_runner::Simulation | The `SourceMutator` extension (A.1, PR 4) and the runner-side `BodyRefFrame::mass_point` gap (A.4) are natural items for this audit. |
+| [#65](https://github.com/simnaut/bevy_jeod/issues/65) | Performance optimizations (batch staging recompute, preallocate coupled integrator buffers) | The integrator-reset gap (A.3, NEW) interacts: a system that resets GJ/ABM4 state on topology change must coexist with batched staging. |
+
+### A.7 Summary of items needing new tracker issues
+
+Five distinct workstreams surfaced by the design have no current
+tracker. Recommend opening:
+
+1. **Mass-tree ECS migration** (covers A.3 rows: ECS-native mass
+   tree, `MassChildOf` relation, `MassPointRef`, `MassStorage`
+   trait, `composite_mass_system`).
+2. **Composite-rigid-body propagation + wrench aggregation in
+   Bevy** (covers A.3 rows: `propagate_state_from_root_system`,
+   `wrench_aggregation_system`).
+3. **Bevy attach/detach: momentum conservation + ballistic
+   subtree tracking** (covers A.3 rows: port of
+   `combine_states_at_attach`, `DetachedSubtreeStateC`,
+   `step_detached_system`, `bevy_parity_mass_attach_detach` test).
+4. **Integrator-state reset on attach** (the new gap —
+   single-purpose issue with the GJ/ABM4 reset writes and the
+   `bevy_parity_mass_attach_detach_with_gj` test).
+5. **Joint-kinematics driver for variable joints** (the
+   `joint_kinematics_system` for declaratively driven joints —
+   small but worth its own tracker).
+
 ---
 
 **Prototype branch**: [`study/268-frame-tree-ecs-native`](https://github.com/simnaut/bevy_jeod/tree/study/268-frame-tree-ecs-native)
