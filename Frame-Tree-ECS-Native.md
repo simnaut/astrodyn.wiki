@@ -804,25 +804,109 @@ fn calc_composite_inertia(&mut self, id: MassBodyId) {
 }
 ```
 
-**ECS-native shape**: a `composite_mass_system` that walks the
-`ChildOf` hierarchy bottom-up (post-order) and writes
+**ECS-native shape**: a `composite_mass_system` that walks a
+mass-tree hierarchy bottom-up (post-order) and writes
 `MassPropertiesC` to each parent from its children's composite
-masses. Two design choices:
+masses.
 
-- **Reuse the frame-tree hierarchy.** Composite mass walks the same
-  `ChildOf` edges as `RelativeFrameState`, sharing topology
-  with the frame tree. Saves a parallel hierarchy. Risk: bodies
-  whose mass-tree topology differs from frame-tree topology (a
-  mass-coupled deployment that doesn't reparent its frame, or vice
-  versa) need a tiebreaker.
-- **Parallel `MassChildOf` relation.** A separate Bevy relation
-  (`MassChildOf(Entity)`) lets mass topology evolve independently.
-  More plumbing, more flexibility.
+Whether that hierarchy reuses the frame tree's `ChildOf` or lives
+on its own relation deserves a precedent check, because **JEOD
+has decisively chosen separation**.
 
-The natural first cut is to reuse `ChildOf` and only introduce
-`MassChildOf` if a real scenario demands divergence. The
-existing `tier3_mass_attach_detach` test would protect either
-choice.
+#### JEOD precedent: two trees, explicit coupling
+
+JEOD maintains three independent `TreeLinks<…>` instances:
+
+| Tree | JEOD class | What it carries |
+|------|-----------|-----------------|
+| Reference-frame tree | `RefFrame` (specialised by `BodyRefFrame`) | Kinematic state (position, velocity, attitude, ang vel relative to parent). |
+| Mass-body tree | `MassBody` via `MassBodyLinks : public TreeLinks<MassBodyLinks, MassBody, …>` | Composite mass + inertia rolled up by the parallel-axis theorem. |
+| Mass-point sub-trees (per body) | `MassPoint` via `MassPointLinks` | Named structural points on a body (attach ports, sensor mounts, CoG). |
+
+The two top-level trees are kept coherent by an explicit
+back-pointer on the frame side:
+
+```cpp
+class BodyRefFrame : public RefFrame {
+    /// Pointer to the mass point that defines the origin and
+    /// orientation of this frame, but with respect to the mass tree
+    /// rather than with respect to the reference frame tree.
+    MassPoint * mass_point{};
+    ...
+};
+```
+
+The separation is operational too — `DynBody` exposes two distinct
+attach APIs:
+
+```cpp
+// Full attach: mass tree + frame tree both updated.
+virtual bool attach_to(point_name, parent_point_name, DynBody & parent);
+
+// Kinematic-only attach: frame tree updated; mass tree untouched.
+virtual bool attach_to_frame(RefFrame & parent);
+```
+
+`attach_to_frame` exists precisely because the design hit cases
+where mass and frame topology need to move independently — a body
+whose kinematics ride a parent frame without contributing to that
+parent's mass (sensor mounts on docking adapters, vehicles
+station-keeping in a planet's pfix frame, debris tracked
+kinematically after detach).
+
+Our runner already honours the *tree separation*: `MassTree` and
+`FrameTree` are independent arenas with no shared topology. What
+the runner does **not** yet carry is the `BodyRefFrame::mass_point`
+back-pointer — `jeod_dynamics::MassBody.mass_points` is a
+`Vec<MassPoint>` per body rather than a tree, and frames have no
+mass-side handle at all.
+
+#### What this implies for the ECS-native shape
+
+Follow the JEOD precedent:
+
+- **Frame tree**: `ChildOf` (Bevy hierarchy primitive) — what #268
+  lands.
+- **Mass tree**: a separate Bevy relation, e.g. `MassChildOf(Entity)`,
+  on the same entities. Mass-tree algorithms walk it via
+  `Query<&MassChildOf>` instead of `Query<&ChildOf>`. The
+  `FrameStorage` trait pattern from Section 7 has a direct
+  `MassStorage` analogue: same shape, different parent relation.
+- **Coupling**: a back-pointer component on the body's *frame*
+  entity, e.g. `MassPointRef(Entity)`, mirroring
+  `BodyRefFrame::mass_point`. Present when the frame entity
+  describes the origin / orientation of a mass-body element;
+  absent for kinematic-only attaches (the `attach_to_frame`
+  case).
+- **Two attach paths in the Bevy adapter**, mirroring JEOD:
+  - Full attach (`AttachEvent`): mutates both `ChildOf` and
+    `MassChildOf`, optionally writes `MassPointRef`. Composite mass
+    recomputed.
+  - Kinematic attach (a new `AttachToFrameEvent` or just the
+    existing `AttachEvent` with a flag): mutates only `ChildOf`. No
+    mass-tree change. No `MassPointRef` written.
+
+#### What this implies for the algorithm sharing layer
+
+The trait pattern from Section 7 covers it cleanly. `FrameStorage`
+already abstracts "give me parent + state for an `Id`" over
+arbitrary parent edges; it just happens to default to `ChildOf` in
+the Bevy adapter. A `MassStorage` trait of the same shape would
+let `composite_mass_system` walk `MassChildOf` edges via the same
+generic `compose_to_ancestor`-style algorithm — the only thing
+that changes is which parent relation the impl reads.
+
+#### Recommendation
+
+The decision is made by JEOD's precedent: **separate trees with
+explicit coupling**. The earlier "reuse `ChildOf` first cut" lean
+was wrong; reusing would conflict with the kinematic-only
+attachment case JEOD specifically supports.
+
+The existing `tier3_mass_attach_detach` test plus a future
+`tier3_attach_to_frame` (kinematic-only attach: mass topology
+unchanged, frame topology updated) would protect both attachment
+paths.
 
 The `FrameStorage` trait pattern (Section 7) has a direct analogue
 here: a `MassStorage` trait abstracting "give me the mass + offset
