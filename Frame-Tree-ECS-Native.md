@@ -919,56 +919,120 @@ ECS port is a mechanical translation.
 
 ### 15.3 Force / torque routing through articulated chains
 
-**Status today**: not implemented in either runner or Bevy. Each
-body's forces and torques are computed independently and integrated
-against its own composite mass; child forces don't propagate to
-the parent's equation of motion. JEOD's `DynBody::collect_forces_from_children()`
-is the reference for what's missing.
+**Status today**: not implemented in runner or Bevy in any
+joint-aware form.
 
-This is the largest open dynamics gap, and the most independent of
-#268. The frame tree provides the transforms needed to rotate child
-forces into the parent's structural frame; the ECS-native shape
-makes that rotation a `RelativeFrameState`-mediated transform. But
-the *act* of accumulating forces upward is new logic that lands as
-a separate system (and likely a separate issue).
+#### JEOD precedent: composite-rigid-body, no joints
 
-**ECS-native shape**: a `parent_force_accumulation_system` running
-after `force_collection_system` and before `integration_system`,
-walking the `ChildOf` hierarchy leaves→root:
+JEOD's stable model uses **composite-rigid-body integration**:
+when bodies are attached, only the root integrates; children are
+kinematic, derived from the root via `DynBody::propagate_state()`
+walking down the tree. The relevant code in
+`dyn_body_propagate_state.cc:526–600`:
 
-```rust
-// Sketch — not implemented anywhere yet.
-fn parent_force_accumulation_system(
-    rel: RelativeFrameState,
-    mut bodies: Query<(Entity, &FrameEntityC, &mut TotalForceC, &mut Torque...)>,
-    children_query: Query<&Children>,
-) {
-    // Topo-sort entities by depth (leaves first), then for each
-    // child accumulate its TotalForceC into its parent's TotalForceC
-    // after rotating the force into the parent's structural frame
-    // via `rel.relative_state(parent_frame, child_frame).rot.t_parent_this`.
+```cpp
+void DynBody::propagate_state() {
+    if(dyn_parent != nullptr) {
+        dyn_parent->propagate_state();   // pass the buck to root
+        return;
+    }
+    update_integrated_state();            // only the root integrates
+    if(integrated_frame == &structure) {
+        propagate_state_from_structure(); // root → composite → core → children
+    }
+}
+
+void DynBody::propagate_state_from_structure() {
+    // Compose this body's structure state into composite/core states.
+    // Then for each child:
+    for (auto child : dyn_children) {
+        compute_derived_state_forward(structure,
+                                      child->mass.structure_point,
+                                      child->structure);
+        child->propagate_state_from_structure();   // recursive
+    }
 }
 ```
 
-**Open questions** (to be resolved in the dynamics issue, not here):
+JEOD's stable code has **zero** joint, spring, damper, constraint,
+or articulation primitives. A grep across `models/dynamics/` for
+those terms hits docs/specs and one experimental model only.
 
-- Does the accumulation respect joint constraints (only forces along
-  free DOFs propagate; constrained components show up as joint
-  reaction forces)?
-- Where do constraint / joint torques (spring, damper, revolute joint
-  at angle θ with rate dθ/dt) come from? JEOD has no built-in
-  representation; mission code applies them as `ExternalTorqueC` on
-  the appropriate body. Is that good enough, or do we need a
-  joint-constraints model?
-- Featherstone or composite-rigid-body? Both are tractable on top of
-  the ECS hierarchy; the choice affects performance, not whether
-  the design works.
+The experimental model (`models/experimental/constraints/`) does
+exist, but its `README.txt` is explicit: it's an unfinished stub
+for **fuel slosh** — fluid in tanks modeled as constrained
+pendulums, not general articulation. *"There is currently no known
+S_define that integrates the various source code files in a
+structured fashion nor a working input file."* The component
+catalogue (`PendulumConstraintComponent`, `ForceConstraintComponent`,
+`BasePendulumModel`, …) is pendulum-shaped, not Featherstone-shaped.
 
-**Risk**: medium. The algorithm itself is well-understood; the
-JEOD invariants for kinematic-chain dynamics aren't ported, so we'd
-be writing fresh code rather than translating. Bounded by
-Tier-3-style tests against either JEOD output (where chained
-configurations exist) or analytical solutions.
+**Implication**: JEOD makes the algorithm choice for us — the
+default is composite-rigid-body, matching JEOD stable. The
+"Featherstone or composite-rigid-body?" question has an answer.
+General-purpose joint dynamics (a robotic arm with relative joint
+motion under control) are out of JEOD's scope; mission code that
+needs that today either treats the arm kinematically (drives joint
+angles, no inverse dynamics) or builds joint primitives from
+scratch.
+
+#### ECS-native shape under JEOD's precedent
+
+A `propagate_state_from_root_system` running after
+`integration_system` walks the `ChildOf` hierarchy root→leaves,
+mirroring `DynBody::propagate_state_from_structure`:
+
+```rust
+// Sketch — composite-rigid-body kinematic propagation.
+fn propagate_state_from_root_system(
+    rel: RelativeFrameState,
+    mut bodies: Query<(&FrameEntityC, &mut TranslationalStateC, ...), With<BodyMarker>>,
+    children: Query<&Children>,
+    roots: Query<Entity, (With<BodyMarker>, Without<ChildOf>)>,
+) {
+    // For each root body, walk children depth-first; for each child
+    // body, compute its kinematic state from its parent's integrated
+    // state plus the rigid attach offset stored in the child's frame
+    // entity (FrameTransC + FrameRotC, written once at attach).
+    // Only root bodies have non-trivial TranslationalStateC after
+    // integration; child bodies are kinematic.
+}
+```
+
+For the force-collection side, JEOD's machinery is
+`BodyWrenchCollect` / `BodyForceCollect` on the
+`StructureIntegratedDynBody` root. Children's forces are accumulated
+into the root's wrench via the structure transform. ECS analogue:
+forces continue to be *applied* to individual body entities
+(e.g. drag on a panel), but during force collection a
+`wrench_aggregation_system` walks `ChildOf` leaves→root, transforms
+each child's force/torque into the root's structural frame using
+`rel.relative_state`, and adds it to the root's `TotalForceC` /
+`Torque`. Only the root's wrench enters the integrator.
+
+**Updated open questions** (much smaller set):
+
+- **What about the kinematic-only attach case** (`attach_to_frame`,
+  Section 15.2)? A body attached kinematically to a parent *frame*
+  but not to a parent *body* still integrates independently — its
+  forces shouldn't aggregate into the frame's "owner". The
+  wrench_aggregation_system must respect `MassChildOf` (Section 15.2)
+  not `ChildOf` for the upward force walk. Frame-only attachments
+  carry no mass coupling, and so no force coupling either.
+- **Slosh-style constrained pendulums** are a real future need for
+  realistic vehicle modeling. Following JEOD's pattern, they land as
+  an experimental module on top of (not embedded in) the
+  composite-rigid-body design. Out of scope for the issue that
+  builds 15.3 itself.
+
+**Risk**: lower than originally assessed. JEOD's stable design
+gives both the algorithm (composite-rigid-body propagation) and
+the answer to "no joints" (mission code uses `ExternalForceC` /
+`ExternalTorqueC` on individual children; the system aggregates
+their wrenches into the root). The dynamics issue that lands 15.3
+is a JEOD port, not a fresh design. Bounded by Tier 3 tests against
+JEOD's `tier3_mass_attach_detach` and any future multi-body
+verification SIMs.
 
 ### 15.4 Attach / detach at runtime
 
@@ -1039,23 +1103,86 @@ into systems that read / write Bevy components. The
 on the detached entity, integrated forward by a `step_detached_system`
 (direct port of `step_ballistic`).
 
-**Risk**: low for the frame-tree half, low-medium for the mass-tree
-+ momentum half (mechanical port of tested runner code).
+#### JEOD precedent: synchronous attach + integrator reset
+
+JEOD's attach/detach is synchronous and includes a step our Bevy
+handler currently misses. From `dyn_body_attach.cc:854–862`:
+
+```cpp
+// "Even this simple attachment may cause a jolt to state
+// integration, so reset integrators for this body."
+mass.attach_update_properties(...);
+root_body->set_state_source_internal(RefFrameItems::Pos_Vel_Att_Rate, root_body->structure);
+root_body->propagate_state();
+get_dynamics_integration_group()->reset_integrators();
+```
+
+And the same pattern appears in `dyn_body_detach.cc:271–273`. The
+`reset_integrators()` call is load-bearing: multi-stage integrators
+(Gauss-Jackson, ABM4) carry per-body bootstrap state — back-step
+buffers, predictor history — that becomes invalid when the
+composite mass changes mid-flight. Without the reset, GJ's
+predictor steps point at the *pre-attach* dynamics, and the
+post-attach trajectory carries an integration jolt that compounds
+over the reboot window.
+
+**Today's Bevy adapter does not reset integrator state on attach
+or detach.** `staging_system` mutates `MassTree` and syncs
+`MassPropertiesC`, but `GaussJacksonStateC` and `Abm4StateC`
+remain untouched. Any body that attaches mid-flight while
+integrating with one of those propagators carries stale predictor
+history. This is a real gap that needs to land alongside the Bevy
+port of `combine_states_at_attach`.
+
+The atomicity contract this implies for the ECS-native shape:
+**mass-tree update + frame-tree update + integrator reset all
+complete before `JeodSet::Integration`.** Implementation is
+straightforward — all three writes happen in `staging_system`
+before `JeodSet::Integration`, so the existing message-based
+attach handler is fine *if* it adds the integrator-reset writes.
+The "messages vs immediate Commands" sub-question gets answered:
+messages are fine because they're consumed early enough; the
+*atomicity* is between steps, not within commands.
+
+Step 5 of the `AttachEvent` handler sketch above grows to:
+
+```rust
+// 5. Reset integrator state on root body (mirroring JEOD's
+//    reset_integrators()). Per-integrator: GJ clears its back-step
+//    buffer, ABM4 marks itself as needing rebootstrap, RK4 needs
+//    nothing (single-step).
+commands.entity(root_body_entity)
+    .insert(GaussJacksonStateC::needs_rebootstrap())  // sentinel
+    .insert(Abm4StateC::needs_rebootstrap());          // sentinel
+```
+
+**Risk**: low for the frame-tree half, low-medium for the
+mass-tree + momentum half (mechanical port of tested runner code).
+The integrator-reset gap is small but non-trivial — it touches the
+GJ / ABM4 bootstrap logic and needs a `bevy_parity_mass_attach_detach_with_gj`
+test that exercises the failure mode (attach mid-GJ, verify no
+post-attach jolt against the runner).
 
 **Test protection**: `tier3_mass_attach_detach` is the existing
-runner-side test. The Bevy port would need a `bevy_parity_mass_attach_detach`
-test that exercises the message handler end-to-end.
+runner-side test. The Bevy port would need
+`bevy_parity_mass_attach_detach` (basic momentum + frame state)
+plus the integrator-reset variant.
 
 ### What this section deliberately does not solve
 
 These are explicitly *not* part of #268 and would land as separate
 issues:
 
-- **Constraint / joint forces** — springs, dampers, revolute joints at
-  configured angles with constraint reaction forces. JEOD has no
-  built-in primitives; mission code applies these via
-  `ExternalForceC` / `ExternalTorqueC` today. A future issue could
-  introduce a `JointForceC` or similar.
+- **Constraint / joint forces** — springs, dampers, revolute joints
+  at configured angles with constraint reaction forces. JEOD's
+  stable model has no joint primitives at all; the experimental
+  `models/experimental/constraints/` model is a fuel-slosh stub
+  (constrained pendulums for fluid in tanks), not general
+  articulation. Mission code today applies joint-equivalent forces
+  via `ExternalForceC` / `ExternalTorqueC`. A future issue could
+  introduce a `JointForceC` or, following JEOD's experimental
+  pattern, a slosh-style constrained-pendulum module on top of the
+  composite-rigid-body design.
 - **Inverse kinematics / trajectory generation** for arms. Mission-
   code concern; out of physics scope.
 - **Multi-body contact** beyond the existing ground-contact model
@@ -1072,8 +1199,8 @@ issues:
 |-----------|-----------------|------------------------------|
 | 15.1 body-fixed kinematic chain | **Yes** — direct application of frame-tree migration | None |
 | 15.2 mass / inertia composition | No (separate dynamics issue) | Low — mechanical port of runner-tested algorithm |
-| 15.3 force / torque routing | No (separate dynamics issue) | Medium — fresh code; well-understood physics |
-| 15.4 attach / detach + momentum | Partial (frame-tree half is a one-liner) | Low — runner has it; ECS port is mechanical |
+| 15.3 force / torque routing | No (separate dynamics issue) | Low-medium — JEOD precedent dictates composite-rigid-body (`DynBody::propagate_state`); algorithm is a port, not fresh design |
+| 15.4 attach / detach + momentum | Partial (frame-tree half is a one-liner) | Low — runner has it; ECS port is mechanical. **New gap surfaced**: integrator state (GJ / ABM4) must be reset on attach (matches JEOD's `reset_integrators()`); not done today. |
 
 The frame-tree migration is a prerequisite for clean attach/detach
 and a strong fit for body-fixed kinematic chains, but it does not
