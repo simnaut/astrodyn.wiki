@@ -16,10 +16,10 @@ current value of any registered variable, subscribe at a chosen
 cadence, and inject writes between integration steps. Trick GUIs,
 recorders, and analysis tools all funnel through it. When we drop
 Trick in favor of Bevy ECS as the orchestrator, we have to provide
-the same shape — otherwise we lose every external tool the JEOD
-community already uses, and we forfeit the much larger ecosystem of
-3D viewers, dashboards, and MCP debugging tools that already speak
-the modern equivalents.
+the same *capability* — otherwise we lose every external tool the
+JEOD community already uses, and we forfeit the much larger
+ecosystem of 3D viewers, dashboards, and MCP debugging tools that
+already speak the modern equivalents.
 
 The intended consumers are:
 
@@ -40,7 +40,7 @@ demo is another. JEOD-specific behavior lives in a thin adapter
 
 ## 2. Goals & non-goals
 
-**Goals (v1):**
+**Goals:**
 
 - Sim-agnostic: works against any Bevy `App`, no JEOD dependency.
 - Reuses `bevy_remote` (BRP) for transport and reflection plumbing.
@@ -50,20 +50,19 @@ demo is another. JEOD-specific behavior lives in a thin adapter
   cohabit one server without coupling.
 - Sim-time stamping: every push frame carries the simulation's own
   clock, not wall-clock.
+- Mutation (`var/set`) applied between ticks via `Commands` — never
+  mid-system, never racing the snapshot.
+- Per-variable SI unit reporting and on-server unit conversion when
+  the client requests a compatible target unit.
 - Loopback-only by default; binding non-loopback is opt-in.
 
-**Non-goals (v1, deferred):**
+**Non-goals:**
 
-- Trick wire compatibility (UDP, ASCII framing, `var_*` command
-  syntax). A separate sibling crate `bevy_var_server_trick` is the
-  long-term home for that.
-- Authentication, TLS, multi-tenant isolation. v1 trusts the
-  loopback boundary.
-- Unit conversion à la `var_units` — we report the SI unit of each
-  variable; conversion is the client's job in v1.
+- Authentication, TLS, multi-tenant isolation. The crate trusts the
+  loopback boundary and any reverse proxy a deployment puts in
+  front of it.
 - High-throughput recording. A separate logger crate will reuse the
-  same registration API.
-- Mutation (`var/set`). Designed but not shipped in v1; see §11.
+  same registration API and `Frame` type.
 
 ## 3. Architecture
 
@@ -77,16 +76,24 @@ demo is another. JEOD-specific behavior lives in a thin adapter
    │  │  snapshot_system         │  ◄ runs after VarServerConfig::  │
    │  │  - reads exposed         │      sample_after                │
    │  │    components/resources  │                                  │
-   │  │  - serializes one frame  │                                  │
+   │  │  - serializes one Frame  │                                  │
    │  └────────────┬─────────────┘                                  │
    │               │ bounded crossbeam_channel<Frame>               │
    │               ▼                                                │
-   │  ┌──────────────────────────┐    runs on IoTaskPool            │
+   │  ┌──────────────────────────┐                                  │
+   │  │  apply_writes_system     │  ◄ runs in VarServerSet::Apply   │
+   │  │  - drains write queue    │      between ticks               │
+   │  │  - issues Commands       │                                  │
+   │  └──────────────────────────┘                                  │
+   │               ▲ MPSC<WriteCommand>                             │
+   │               │                                                │
+   │  ┌────────────┴─────────────┐    runs on IoTaskPool            │
    │  │  io task                 │                                  │
    │  │  - bevy_remote HTTP      │                                  │
    │  │    JSON-RPC terminator   │                                  │
    │  │  - SSE writer for each   │                                  │
    │  │    var/subscribe client  │                                  │
+   │  │  - enqueues var/set      │                                  │
    │  │  NEVER touches `World`   │                                  │
    │  └────────────┬─────────────┘                                  │
    └───────────────┼────────────────────────────────────────────────┘
@@ -98,37 +105,40 @@ demo is another. JEOD-specific behavior lives in a thin adapter
 
 Three structural rules fall out of this layout:
 
-1. The IO task **never** reads the ECS `World`. All reads come
-   through the bounded channel from the snapshot system. This makes
-   the entire torn-read class of bug unrepresentable.
+1. The IO task **never** reads or writes the ECS `World` directly.
+   Reads come through the bounded snapshot channel; writes are
+   queued onto an MPSC and applied by `apply_writes_system`. This
+   makes the entire torn-read / mid-system-stomp class of bug
+   unrepresentable.
 2. Snapshot serialization happens at one well-known schedule point
    (`VarServerConfig::sample_after`). Users place this set after
    their integration set so observed values reflect a completed
    tick.
-3. Mutations (when they ship in v2) flow back through a `Commands`
-   queue applied between ticks — never mid-system, never racing the
-   snapshot.
+3. Mutations flow back through `apply_writes_system` between ticks,
+   which issues `Commands`. Cross-component invariants (unit
+   quaternion normalization, conserved quantities) are the user's
+   responsibility to restore in a follow-up system.
 
 ## 3.5 Transport protocol
 
-We surveyed the candidate transports for v1:
+We surveyed the candidate transports:
 
 | Protocol | Pros | Cons | Browser-reachable? | Streaming model |
 |---|---|---|---|---|
-| TCP raw + custom framing (Trick's mode) | Lowest overhead; full duplex; multiplexes many subscriptions on one socket | Custom framing means every client implements a parser; no `curl` story; no browser support | No | Server pushes frames continuously |
+| TCP raw + custom framing | Lowest overhead; full duplex; multiplexes many subscriptions on one socket | Custom framing means every client implements a parser; no `curl` story; no browser support | No | Server pushes frames continuously |
 | HTTP/JSON-RPC over TCP (BRP's existing transport) | Free `curl`/`httpie` ergonomics; identical method shape to the rest of BRP and `bevy_brp_mcp`; trivial to test by hand | Request/response is awkward for high-cadence push without SSE/long-poll | Yes (`fetch`) | Long-poll or SSE |
 | HTTP + Server-Sent Events (SSE) | Reuses HTTP/JSON-RPC for control; SSE is a well-supported unidirectional push channel; works in browsers without extra libraries | Unidirectional (server→client) only; SSE carries text — binary needs base64 | Yes (`EventSource`) | Native: `text/event-stream` |
 | WebSocket | Full duplex over a single connection; framed messages; binary or text; broad client support | Not native to BRP — we'd own the route or pull `axum`/`tokio-tungstenite`; harder to script with `curl` | Yes (native API) | Native: bidirectional frames |
-| UDP | Lowest latency; lossy semantics fit "newest sample wins"; matches one Trick mode | No reliability/ordering/congestion; MTU forces fragmentation; firewall-hostile; zero browser support | No | Datagrams |
+| UDP | Lowest latency; lossy semantics fit "newest sample wins" | No reliability/ordering/congestion; MTU forces fragmentation; firewall-hostile; zero browser support | No | Datagrams |
 | QUIC / HTTP/3 | Multiplexed streams, built-in TLS, no head-of-line blocking | Adds dep weight; browser support requires HTTP/3 specifically; debug ergonomics still poor today | Indirect (HTTP/3) | Bidirectional streams |
 | gRPC (HTTP/2) | Schema-driven; great codegen; bidirectional streams | Protobuf tax on every client; browsers need `grpc-web`; debug ergonomics worse than JSON | Indirect (`grpc-web`) | Bidirectional streams |
 
-**Decision: HTTP/JSON-RPC for control + SSE for subscription streams in v1.**
+**Decision: HTTP/JSON-RPC for control + SSE for subscription streams.**
 
 Rationale:
 
-1. *Reuse BRP, don't fork it.* The whole point of the Option-A design
-   is "JSON-RPC on top of `bevy_remote`". `RemoteHttpPlugin` already
+1. *Reuse BRP, don't fork it.* The whole point of the design is
+   "JSON-RPC on top of `bevy_remote`". `RemoteHttpPlugin` already
    terminates HTTP/JSON-RPC, already speaks the reflection registry,
    and already has companion tooling (`bevy_brp_mcp`,
    `bevy_brp_cli`, `bevy-inspector-egui`). A different transport
@@ -136,20 +146,18 @@ Rationale:
 2. *SSE is the cheapest streaming primitive that works everywhere
    we care about.* `var/subscribe` replies with
    `Content-Type: text/event-stream`; the server emits one
-   `data: { sim_time, values }\n\n` per cadence tick. Browsers consume
-   it with `new EventSource(url)`. CLI tools consume it with
-   `curl -N`. No new framing, no new dep, no new schema layer.
-3. *WebSocket is the v2 escape hatch* for clients that genuinely
-   need a single duplex socket (e.g. a 3D viewer that also writes
-   commands at high rate). We document the upgrade path now and add
-   it when a real user asks. Until then, `var/set` (mutation) goes
-   through normal HTTP/JSON-RPC.
-4. *UDP / QUIC / gRPC are explicitly rejected for v1.* UDP can't
-   reach browsers and forces our own reliability layer for non-lossy
-   queries. QUIC and gRPC each add a transport stack, codegen story,
-   and debug-ergonomics regression that buys us nothing today. A
-   future Trick-wire-compat sibling crate may ship UDP, isolated
-   from the main API.
+   `data: { sim_time, values }\n\n` per cadence tick. Browsers
+   consume it with `new EventSource(url)`. CLI tools consume it
+   with `curl -N`. No new framing, no new dep, no new schema layer.
+3. *UDP / QUIC / gRPC are explicitly rejected.* UDP can't reach
+   browsers and forces our own reliability layer for non-lossy
+   queries. QUIC and gRPC each add a transport stack, codegen
+   story, and debug-ergonomics regression that buys us nothing.
+4. *WebSocket is documented as a possible additional transport.*
+   It is not part of the default surface — the recommended client
+   path is HTTP+SSE. A `WebSocketTransport` add-on plugin can be
+   built later without changing the core registration API or
+   snapshot pipeline; see Future work (§14).
 
 SSE frame format:
 
@@ -197,7 +205,9 @@ Concretely:
 
 - `VarServerPlugin` — adds `bevy_remote::RemotePlugin` and
   `RemoteHttpPlugin`, registers the snapshot system in the
-  user-supplied `sample_after` set, spawns the IO task.
+  user-supplied `sample_after` set, registers
+  `apply_writes_system` in `VarServerSet::Apply`, spawns the IO
+  task.
 - `VarServerConfig`:
   - `bind: SocketAddr` (default `127.0.0.1:7000`).
   - `sample_after: SystemSetBox` — the set the snapshot system runs
@@ -206,8 +216,10 @@ Concretely:
     specify.
   - `sim_clock: Arc<dyn SimClock>` — sim-time provider (§9).
 - `VarServer` — system param (or a small extension trait on `App`)
-  with `expose_component::<C>(entity, alias: &str)` and
-  `expose_resource::<R>(alias: &str)`.
+  with `expose_component::<C>(entity, alias: &str)`,
+  `expose_resource::<R>(alias: &str)`,
+  `expose_component_with::<C>(entity, alias, accessors)`, and
+  `expose_component_with_unit::<C>(entity, alias, unit)`.
 - `SimClock` trait:
 
   ```rust
@@ -224,7 +236,7 @@ Concretely:
   a `JeodTaiClock` wrapper that reads `SimulationTimeR.tai_tjt`.
 
 The compiler-visible API is small on purpose: everything else
-(method handlers, snapshot serializers) is internal.
+(method handlers, snapshot serializers, write appliers) is internal.
 
 ## 5. JSON-RPC method extensions
 
@@ -235,12 +247,17 @@ so they don't collide with BRP's `bevy/*` calls.
 |---|---|---|
 | `var/list` | none | `[{ alias, type_path, unit, dim }]` |
 | `var/exists` | `{ alias }` | `bool` |
-| `var/get` | `{ aliases: [String] }` | `{ sim_time, values: { alias -> json } }` |
-| `var/subscribe` | `{ aliases: [String], cycle_ms: u64 }` | SSE stream of `{ sim_time, values }` |
+| `var/get` | `{ aliases: [String], unit?: String }` | `{ sim_time, values: { alias -> json } }` |
+| `var/set` | `{ writes: [{ alias, value, unit?: String }] }` | `{ accepted: u64 }` (sequence id) |
+| `var/subscribe` | `{ aliases: [String], cycle_ms: u64, unit?: String }` | `{ subscription_id, effective_cycle_ms, sse_url }` |
 | `var/unsubscribe` | `{ subscription_id }` | `null` |
 | `var/pause` | `{ subscription_id, paused: bool }` | `null` |
 | `var/cycle` | `{ subscription_id, cycle_ms }` | `{ effective_cycle_ms }` |
-| `var/set` | *(deferred — see §11)* | |
+
+The optional `unit` parameter on `var/get`, `var/set`, and
+`var/subscribe` requests on-server conversion to/from a target unit
+that is dimensionally compatible with the variable's declared unit
+(see §10).
 
 Worked `curl` example:
 
@@ -255,12 +272,8 @@ curl -s http://127.0.0.1:7000/jsonrpc -d '{
 For subscriptions:
 
 ```sh
-curl -N http://127.0.0.1:7000/sse?sub=<id>
+curl -N "$(curl -s http://127.0.0.1:7000/jsonrpc -d '{...}' | jq -r .result.sse_url)"
 ```
-
-where `<id>` was returned by an earlier `var/subscribe` JSON-RPC
-call. (The exact URL shape — query param vs path — is an
-implementation detail to settle during the v1 build.)
 
 ## 6. Variable addressing
 
@@ -281,30 +294,37 @@ sequence indexing (`[0]`).
 Components that use `#[reflect(opaque)]` (most JEOD typed quantities
 do — `Position<F>` wraps a `DVec3` behind a phantom and isn't
 field-reflectable in the `bevy_reflect` sense) need an explicit
-field-accessor closure at registration time:
+field-accessor closure pair (read + optional write) at registration
+time:
 
 ```rust
 server.expose_component_with::<TranslationalStateC<Earth>>(
     vehicle,
     "vehicle.iss.translational",
     [
-        ("position[0]", |c| c.position.raw_si().x.into()),
-        ("position[1]", |c| c.position.raw_si().y.into()),
-        ("position[2]", |c| c.position.raw_si().z.into()),
-        ("velocity[0]", |c| c.velocity.raw_si().x.into()),
+        Accessor::ro("position[0]", |c| c.position.raw_si().x.into()),
+        Accessor::ro("position[1]", |c| c.position.raw_si().y.into()),
+        Accessor::ro("position[2]", |c| c.position.raw_si().z.into()),
+        Accessor::rw(
+            "velocity[0]",
+            |c| c.velocity.raw_si().x.into(),
+            |c, v| c.velocity = Velocity::new_si(v.as_f64()?, c.velocity.raw_si().y, c.velocity.raw_si().z),
+        ),
         // ...
     ],
 );
 ```
 
-The JEOD adapter (§13) packages this for every JEOD component so
-mission code never writes the closures by hand.
+`Accessor::ro` declares a read-only field; `Accessor::rw` is needed
+for any field that participates in `var/set`. The JEOD adapter
+(§13) packages all of this for every JEOD component so mission code
+never writes the closures by hand.
 
 ## 7. Snapshot consistency
 
-Trick exposes `var_set_copy_mode` because clients otherwise see
-torn reads — half a state vector from tick *N* and half from tick
-*N+1*. We avoid the entire failure mode by construction:
+Without care, clients see torn reads — half a state vector from tick
+*N* and half from tick *N+1*. We avoid the entire failure mode by
+construction:
 
 1. The snapshot system is the *only* code that touches the live
    `World` for serving. It runs inside the schedule at the user's
@@ -312,14 +332,19 @@ torn reads — half a state vector from tick *N* and half from tick
    snapshot every tick.
 2. The snapshot system serializes one `Frame` per tick into a small
    pre-allocated buffer keyed by alias and pushes it to the IO task
-   over a bounded `crossbeam_channel`. Bounded channel + drop-oldest
-   policy means a stalled client cannot back-pressure the simulation.
+   over a bounded `crossbeam_channel`. Bounded channel +
+   drop-oldest policy means a stalled client cannot back-pressure
+   the simulation.
 3. The IO task answers `var/get` from the most-recent frame and
    feeds `var/subscribe` streams from successive frames. It does
    not have a `World` handle at all.
+4. `var/set` writes flow the opposite direction — IO task → MPSC
+   queue → `apply_writes_system` between ticks → `Commands`.
+   Writes never race a running system, never partially apply, and
+   never see an intermediate snapshot.
 
 This rules out: torn reads, mid-system observation, racing readers,
-and "client crashed → simulation blocks".
+mid-tick stomps, and "client crashed → simulation blocks".
 
 ## 8. Cadence semantics
 
@@ -358,8 +383,8 @@ Every frame carries:
   different scale.
 
 `SimClock` implementations are free to do whatever they like;
-clients should treat `label` as opaque and trust the sec_si value
-plus the label as a pair.
+clients should treat `label` as opaque and trust the `sec_si` value
+plus the `label` as a pair.
 
 ## 10. Units
 
@@ -376,43 +401,63 @@ supplied at registration:
 server.expose_component_with_unit::<Velocity>(ball, "ball.velocity", "m/s");
 ```
 
-Client-requested unit conversion (the Trick `var_units` analog) is
-*out of scope for v1*. v2 will add it once usage shows demand;
-likely as an optional `unit` field on `var/get` and `var/subscribe`.
+**Conversion.** `var/get`, `var/set`, and `var/subscribe` take an
+optional `unit` parameter. The server checks dimensional
+compatibility against the variable's declared unit and applies a
+multiplicative factor (and offset, for temperature-like scales)
+before reporting or applying. Compatibility is checked at request
+time; an incompatible request fails with a structured error naming
+the source unit, target unit, and dimensional mismatch — never
+silently coerces.
+
+The supported unit set covers the SI base units and named derived
+units used in JEOD (`"m"`, `"km"`, `"m/s"`, `"km/s"`, `"rad"`,
+`"deg"`, `"kg"`, `"s"`, `"N"`, `"Pa"`, …). Custom units are
+registrable via a small `UnitRegistry` resource.
 
 ## 11. Mutation (`var/set`)
 
-Designed for v2, not shipped in v1. Sketch:
+`var/set` posts a batch of writes as a single JSON-RPC call:
 
-- `var/set { alias, value }` returns immediately with a sequence id.
-- The IO task pushes a `WriteCommand` onto an MPSC queue read by a
-  deferred system that runs *between* ticks (in a user-named set
-  like `VarServerSet::Apply`).
-- The deferred system applies writes via `Commands` so they take
-  effect at the next sync point. This means `var/set` never races a
-  running system and never tears state across a tick.
-- Cross-component invariants (e.g. unit-quaternion normalization,
-  conserved quantities) are the user's responsibility to restore in
-  a follow-up system.
+```json
+{"jsonrpc":"2.0","id":1,"method":"var/set","params":{
+  "writes":[
+    {"alias":"vehicle.iss.thrust.command","value":1500.0,"unit":"N"},
+    {"alias":"vehicle.iss.mode","value":"orbit_hold"}
+  ]
+}}
+```
+
+Behavior:
+
+- The IO task validates each write against the registry (alias
+  exists, value matches the field's reflected type, unit is
+  dimensionally compatible) and pushes a `WriteCommand` onto an
+  MPSC queue read by `apply_writes_system`.
+- The IO task returns immediately with an `accepted` sequence id —
+  the write has been *queued*, not necessarily *applied*.
+- `apply_writes_system` runs in `VarServerSet::Apply`, between
+  ticks, and drains the queue, issuing `Commands`. Writes take
+  effect at the next sync point — never mid-system, never racing
+  the snapshot.
+- A failed validation rejects the entire batch and returns a
+  structured error pointing at the offending entry.
+- Cross-component invariants (unit-quaternion normalization,
+  conserved quantities, JEOD typed-frame discipline) are the user's
+  responsibility to restore in a follow-up system. The server does
+  not attempt to repair them.
 - For JEOD typed components that require a witness-gated
   constructor (`BodyAttitude<V>`, `TranslationalStateC<P>`), the
-  setter must reconstruct via the typed builder. The JEOD adapter
-  provides a per-component setter closure analogous to the field
-  accessors in §6.
-
-We design v2 now to make sure the v1 surface (registration API,
-alias scheme, transport choice) does not foreclose it.
+  setter closure inside `Accessor::rw` reconstructs via the typed
+  builder. The JEOD adapter provides this for every JEOD
+  component.
 
 ## 12. Discovery
 
-v1 binds an explicit `SocketAddr` (loopback by default). Clients
-discover the server out-of-band — typically via a config flag, an
-environment variable, or knowing they're on the same host. There
-is no announce/multicast.
-
-A future Trick-wire-compatible sibling crate
-(`bevy_var_server_trick`) will document the Trick discovery
-conventions if/when it ships.
+The server binds an explicit `SocketAddr` (loopback by default).
+Clients discover the server out-of-band — typically via a config
+flag, an environment variable, or knowing they're on the same host.
+There is no announce/multicast.
 
 ## 13. Reference: integration patterns
 
@@ -493,23 +538,20 @@ vehicle.iss.gravity.acceleration[0..2]
 vehicle.iss.mass.total
 ```
 
-with units pulled from each typed quantity's `Quantity` phantom.
-The JEOD adapter is the single place that knows about typed
-quantities; the core `bevy_var_server` crate is JEOD-free.
+with units pulled from each typed quantity's `Quantity` phantom and
+read+write accessors that respect the typed-frame and
+witness-constructor invariants. The JEOD adapter is the single
+place that knows about typed quantities; the core
+`bevy_var_server` crate is JEOD-free.
 
 ## 14. Future work
 
-- **`bevy_var_server_trick`** — Trick wire-protocol compatibility.
-  Separate crate so the main crate stays free of UDP framing,
-  ASCII parsing, and the historical command syntax. Will get its
-  own wiki page when it ships.
 - **Recording / logging crate** — reuses the registration API and
   the snapshot frame format; writes to disk instead of an HTTP
   socket. The same `Frame` type flows into both consumers.
-- **`var/set` (v2)** — see §11.
-- **Unit conversion (v2)** — `var_units`-style on-server conversion.
-- **WebSocket sibling endpoint (v2)** — for clients that genuinely
-  need full duplex on one socket.
+- **WebSocket transport add-on** — a `WebSocketTransport` plugin
+  layered on the same registration API and snapshot pipeline, for
+  clients that want a single duplex socket.
 - **AuthN/AuthZ + non-loopback bind** — required before any
   multi-host deployment.
 - **MCP companion** — a `bevy_var_server_mcp` thin wrapper that
@@ -517,7 +559,7 @@ quantities; the core `bevy_var_server` crate is JEOD-free.
 
 ## 15. References
 
-- NASA Trick variable server documentation:
+- NASA Trick variable server documentation (conceptual reference):
   <https://nasa.github.io/trick/documentation/simulation_capabilities/Variable-Server>
 - `bevy_remote` (BRP) docs: <https://docs.rs/bevy_remote>
 - `bevy_brp_mcp`: <https://github.com/natepiano/bevy_brp_mcp>
