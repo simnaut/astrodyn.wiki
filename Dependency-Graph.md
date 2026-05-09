@@ -80,11 +80,40 @@ graph TD
     verif_parity --> bevy
     verif_parity --> runner
     verif_parity --> verif_jeod
+
+    %% dev-dep back-edges: physics crates pull verif_jeod for fixture
+    %% loaders used by their own tier 2 / tier 3 unit tests.
+    atmosphere -.->|dev| verif_jeod
+    dynamics -.->|dev| verif_jeod
+    frames -.->|dev| verif_jeod
+    interactions -.->|dev| verif_jeod
+    math -.->|dev| verif_jeod
+    bevy -.->|dev| verif_jeod
+    bevy -.->|dev| runner
+
+    %% other dev-deps within the physics layer (test-only feature use)
+    dynamics -.->|dev| gravity
+    dynamics -.->|dev| planet
+    frames -.->|dev| time
+    gravity -.->|dev| frames
+    gravity -.->|dev| time
+    interactions -.->|dev| ephemeris
+    interactions -.->|dev| gravity
+    interactions -.->|dev| math
+    interactions -.->|dev| planet
+    interactions -.->|dev| time
+    math -.->|dev| ephemeris
+    math -.->|dev| planet
+    planet -.->|dev| math
 ```
 
-Every edge above is a direct dep the crate explicitly lists. Every
-non-foundation, non-gateway crate reaches the physics layer through
-`astrodyn` and only through `astrodyn`.
+Solid arrows are regular deps. Dashed `dev` arrows are `[dev-dependencies]`
+edges — they only compile for that crate's own `tests/` and `examples/`
+and don't enter the production dep graph. The dashed back-edges from
+physics crates to `astrodyn_verif_jeod` carry the JEOD fixture loaders
+(parsers, CSV readers) that each crate's own Tier 2 / Tier 3 unit
+tests use; Cargo treats dev-deps as a separate compilation unit, so
+these back-edges don't form a regular-dep cycle.
 
 ### Layer semantics ([Three-Layer Architecture](Strategy))
 
