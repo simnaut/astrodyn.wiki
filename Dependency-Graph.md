@@ -6,7 +6,7 @@ Mermaid-aware viewer.
 
 `xtask` is omitted (no workspace deps; build-tooling only).
 
-## Layered architecture (production path, regular deps only)
+## Layered architecture (regular deps only)
 
 ```mermaid
 graph TD
@@ -68,56 +68,48 @@ graph TD
     astrodyn --> quantities
     astrodyn --> time
 
-    %% consumers go through the gateway and only the gateway
+    %% consumers — gateway only
     bevy --> astrodyn
     runner --> astrodyn
 
-    %% verification
+    %% verification — gateway only (no direct physics edges)
     verif_jeod --> astrodyn
     verif_jeod --> runner
-    verif_jeod -.-> atmosphere
-    verif_jeod -.-> dynamics
-    verif_jeod -.-> ephemeris
-    verif_jeod -.-> frames
-    verif_jeod -.-> gravity
-    verif_jeod -.-> interactions
-    verif_jeod -.-> math
-    verif_jeod -.-> quantities
-    verif_jeod -.-> time
 
     verif_parity --> astrodyn
     verif_parity --> bevy
     verif_parity --> runner
     verif_parity --> verif_jeod
-    verif_parity -.-> dynamics
-    verif_parity -.-> gravity
-    verif_parity -.-> quantities
 ```
 
-Solid arrows are direct deps the crate explicitly lists; dashed arrows are
-direct deps that *also* arrive transitively through `astrodyn`.
+Every edge above is a direct dep the crate explicitly lists. Every
+non-foundation, non-gateway crate reaches the physics layer through
+`astrodyn` and only through `astrodyn`.
 
 ### Layer semantics ([Three-Layer Architecture](Strategy))
 
 - **Foundation** — `astrodyn_quantities` (typed-quantities phantoms).
 - **Physics layer** — pure Rust, zero Bevy dep. Each `astrodyn_*` crate owns
   one slice of the JEOD port (math, frames, gravity, …).
-- **Gateway** — `astrodyn` is the **single API surface for the production
-  path**. Every Bevy system, every mission crate, every published consumer
-  reads the workspace through `astrodyn` and only through `astrodyn`.
-- **Consumers** — `astrodyn_bevy` (ECS adapter, mission code's runtime) and
-  `astrodyn_runner` (arena harness for batch propagation; no JEOD
-  specifics). **Both consumers depend on `astrodyn` and only `astrodyn`
-  for physics**: a CI lint
-  (`scripts/check_no_bypass_deps.sh`) fails the build if either crate
-  declares a direct `astrodyn_*` physics-crate dep.
-- **Verification** — `astrodyn_verif_jeod` owns every JEOD parser, fixture,
-  scenario rig, type, and tier-3 test; `astrodyn_verif_parity` asserts
-  bit-identical state between runner and Bevy.
+- **Gateway** — `astrodyn` is the **single API surface**. Every Bevy
+  system, every mission crate, every published consumer, *and the
+  verification crates* read the workspace through `astrodyn` and only
+  through `astrodyn`.
+- **Consumers** — `astrodyn_bevy` (ECS adapter, mission code's runtime)
+  and `astrodyn_runner` (arena harness for batch propagation; no JEOD
+  specifics).
+- **Verification** — `astrodyn_verif_jeod` owns JEOD parsers, fixtures,
+  scenario rigs, and the JEOD trajectory cross-validation tests;
+  `astrodyn_verif_parity` asserts bit-identical state between runner
+  and Bevy. Both depend on the gateway only — they are *gateway
+  consumers* like the runner and Bevy adapter.
 
-The verification crates are the explicit exception: they reach physics
-crates directly because they need internals to construct test fixtures
-and drive Tier-3 oracles. Mission-path consumers do not.
+A single CI lint (`scripts/check_no_bypass_deps.sh`) enforces the
+gateway-only invariant for `astrodyn_runner`, `astrodyn_bevy`,
+`astrodyn_verif_jeod`, and `astrodyn_verif_parity`. Owner-crate unit /
+Tier 2 / Tier 3 tests live inside their owning crate's `tests/`
+directory and reach the crate under test through normal in-crate test
+access; they are not scanned.
 
 ## Mission-path slice (what published consumers see)
 
@@ -222,34 +214,29 @@ astrodyn_time:
 
 astrodyn_verif_jeod:
   → astrodyn
-  → astrodyn_atmosphere
-  → astrodyn_dynamics
-  → astrodyn_ephemeris
-  → astrodyn_frames
-  → astrodyn_gravity
-  → astrodyn_interactions
-  → astrodyn_math
-  → astrodyn_quantities
   → astrodyn_runner
-  → astrodyn_time
 
 astrodyn_verif_parity:
   → astrodyn
   → astrodyn_bevy
-  → astrodyn_dynamics
-  → astrodyn_gravity
-  → astrodyn_quantities
   → astrodyn_runner
   → astrodyn_verif_jeod
 ```
+
+The dev-dep edges from physics crates back to `astrodyn_verif_jeod`
+support the Tier 2 / Tier 3 unit tests that live in each owning
+crate's `tests/` directory and use `astrodyn_verif_jeod`'s JEOD
+fixture parsers (`tier3_csv`, `body_init_fixtures`, etc.). Cargo
+treats dev-deps as a separate compilation unit, so the back-edge
+is not a regular-dep cycle.
 
 ## Verification of acyclicity
 
 `cargo build --workspace` and `cargo tree --workspace` succeed — Cargo
 would refuse the build on any cycle in the regular-dep graph. The
-mission-path graph is now a clean DAG: the only edges into
-`astrodyn_runner` and `astrodyn_bevy` come from verification crates; both
-consumers reach the physics layer only through `astrodyn`.
+mission-path graph is a clean DAG: `astrodyn_runner`, `astrodyn_bevy`,
+`astrodyn_verif_jeod`, and `astrodyn_verif_parity` each have a single
+edge into the physics layer, and that edge goes through `astrodyn`.
 
 ## Regenerate
 
