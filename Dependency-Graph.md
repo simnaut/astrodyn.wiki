@@ -54,6 +54,7 @@ graph TD
     gravity --> math
     gravity --> dynamics
     interactions --> atmosphere
+    interactions --> dynamics
 
     %% gateway pulls everything
     astrodyn --> atmosphere
@@ -67,16 +68,9 @@ graph TD
     astrodyn --> quantities
     astrodyn --> time
 
-    %% consumers
+    %% consumers go through the gateway and only the gateway
     bevy --> astrodyn
     runner --> astrodyn
-    runner --> dynamics
-    runner --> frames
-    runner --> gravity
-    runner --> interactions
-    runner --> math
-    runner --> quantities
-    runner --> time
 
     %% verification
     verif_jeod --> astrodyn
@@ -112,15 +106,18 @@ direct deps that *also* arrive transitively through `astrodyn`.
   path**. Every Bevy system, every mission crate, every published consumer
   reads the workspace through `astrodyn` and only through `astrodyn`.
 - **Consumers** — `astrodyn_bevy` (ECS adapter, mission code's runtime) and
-  `astrodyn_runner` (arena harness for batch propagation; no JEOD specifics).
+  `astrodyn_runner` (arena harness for batch propagation; no JEOD
+  specifics). **Both consumers depend on `astrodyn` and only `astrodyn`
+  for physics**: a CI lint
+  (`scripts/check_no_bypass_deps.sh`) fails the build if either crate
+  declares a direct `astrodyn_*` physics-crate dep.
 - **Verification** — `astrodyn_verif_jeod` owns every JEOD parser, fixture,
   scenario rig, type, and tier-3 test; `astrodyn_verif_parity` asserts
   bit-identical state between runner and Bevy.
 
-The verification crates are allowed to reach around `astrodyn` and import
-physics crates directly because they are not mission-path consumers. See
-the [Strategy](Strategy) page's "`astrodyn_bevy` vs `astrodyn_runner`"
-section for the dep-graph rights asymmetry.
+The verification crates are the explicit exception: they reach physics
+crates directly because they need internals to construct test fixtures
+and drive Tier-3 oracles. Mission-path consumers do not.
 
 ## Mission-path slice (what published consumers see)
 
@@ -167,9 +164,6 @@ astrodyn_atmosphere:
 
 astrodyn_bevy:
   → astrodyn
-  ⇢ astrodyn (dev — for examples/tests reaching gateway types)
-  ⇢ astrodyn_dynamics
-  ⇢ astrodyn_quantities
   ⇢ astrodyn_runner
   ⇢ astrodyn_verif_jeod
 
@@ -199,8 +193,8 @@ astrodyn_gravity:
 
 astrodyn_interactions:
   → astrodyn_atmosphere
+  → astrodyn_dynamics
   → astrodyn_quantities
-  ⇢ astrodyn_dynamics
   ⇢ astrodyn_ephemeris
   ⇢ astrodyn_gravity
   ⇢ astrodyn_math
@@ -222,15 +216,6 @@ astrodyn_quantities: (foundation — no workspace deps)
 
 astrodyn_runner:
   → astrodyn
-  → astrodyn_dynamics
-  → astrodyn_frames
-  → astrodyn_gravity
-  → astrodyn_interactions
-  → astrodyn_math
-  → astrodyn_quantities
-  → astrodyn_time
-  ⇢ astrodyn_atmosphere
-  ⇢ astrodyn_verif_jeod
 
 astrodyn_time:
   → astrodyn_quantities
@@ -260,22 +245,39 @@ astrodyn_verif_parity:
 
 ## Verification of acyclicity
 
-`cargo build --workspace` and `cargo tree --workspace` succeed — Cargo would
-refuse the build on any cycle in the regular-dep graph. The
-`astrodyn_runner ↔ astrodyn_verif_jeod` pair has a *dev-dep* back-edge
-(runner has verif_jeod as dev-dep so the `earth_moon` / `mars_orbit`
-examples can demo the SH-gravity reference data); Cargo handles that as a
-separate compilation unit.
+`cargo build --workspace` and `cargo tree --workspace` succeed — Cargo
+would refuse the build on any cycle in the regular-dep graph. The
+mission-path graph is now a clean DAG: the only edges into
+`astrodyn_runner` and `astrodyn_bevy` come from verification crates; both
+consumers reach the physics layer only through `astrodyn`.
 
 ## Regenerate
 
 ```bash
-# Quick text view
-cargo metadata --format-version=1 --no-deps | jq '
-  .workspace_members as $ws |
-  .packages
+# Quick text view (matches the "Full edge listing" above)
+cargo metadata --format-version=1 --no-deps | jq -r '
+  .workspace_members as $ws
+  | .packages
   | map(select(.id as $id | $ws | index($id)))
-  | map({name, deps: [.dependencies[] | "\(.kind // "normal"): \(.name)"]})
+  | map(select(.name != "xtask"))
+  | sort_by(.name)
+  | .[]
+  | . as $pkg
+  | (
+      [.dependencies[] | select(.name | startswith("astrodyn"))]
+      | group_by(.name)
+      | map({
+          name: .[0].name,
+          rank: (if any(.kind == null) then 0 else 1 end),
+          kind: (if any(.kind == null) then "normal" else "dev" end),
+        })
+      | sort_by([.rank, .name])
+    ) as $deps
+  | "\($pkg.name):" + (
+      if ($deps | length) == 0 then " (no astrodyn_* workspace deps)"
+      else "\n" + ($deps | map("  \(if .kind == "dev" then "⇢" else "→" end) \(.name)") | join("\n"))
+      end
+    )
 '
 
 # Or just inspect Cargo.toml files
