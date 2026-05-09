@@ -1,4 +1,4 @@
-# bevy_jeod: Reimplementation Strategy
+# astrodyn: Reimplementation Strategy
 
 Reimplementing [NASA JEOD](https://github.com/nasa/jeod) (JSC Engineering Orbital Dynamics)
 in Rust, using the [Bevy](https://bevyengine.org/) game engine's Entity Component System
@@ -54,17 +54,22 @@ Bevy provides:
 While Bevy is the primary executor, **the physics and math must not depend on Bevy**.
 The codebase is split into three layers:
 
-- **`jeod_*` crates** — Pure Rust libraries containing all physics, math, algorithms,
+- **`astrodyn_*` crates** — Pure Rust libraries containing all physics, math, algorithms,
   data models, and domain types. Zero Bevy dependency.
 
-- **`jeod_sim` crate** — ECS-agnostic orchestration layer. Composes `jeod_*` functions
-  into pipeline stages, provides a standalone `Simulation` runner, and re-exports all
-  types that ECS adapters need. Zero Bevy dependency.
+- **`astrodyn` crate** — ECS-agnostic orchestration layer (the workspace **root**
+  package, `src/` at workspace root). Composes `astrodyn_*` functions into pipeline
+  stages, owns the `VehicleBuilder` typestate, provides the `recipes::*` catalog,
+  and re-exports every type that ECS adapters need. Zero Bevy dependency. The
+  parallel `astrodyn_runner` crate (under `crates/astrodyn_runner/`) is a non-Bevy
+  consumer of this layer that owns its own state container — it is the test
+  harness used by Tier 3 cross-validation tests, not part of the production path.
 
-- **`bevy_jeod` root package** (`src/`) — Thin Bevy integration layer that depends
-  **only** on `jeod_sim` + `bevy`. Defines component wrappers, systems that delegate
-  to `jeod_sim` functions (zero math), schedule sets, and plugin registration. All
-  Bevy glue lives in one unified package, not separate per-domain crates.
+- **`astrodyn_bevy` crate** (`crates/astrodyn_bevy/`) — Thin Bevy integration layer
+  that depends **only** on `astrodyn` + `bevy`. Defines component wrappers, systems
+  that delegate to `astrodyn` functions (zero math), schedule sets, and plugin
+  registration. All Bevy glue lives in one unified crate, not separate per-domain
+  crates.
 
 This separation means:
 
@@ -72,7 +77,7 @@ This separation means:
    physics code doesn't change.
 2. **Testability**: Core algorithms are tested as pure functions — no need to spin up a
    Bevy `App` for unit tests.
-3. **Embeddability**: `jeod_*` crates can be used in non-ECS contexts (batch trajectory
+3. **Embeddability**: `astrodyn_*` crates can be used in non-ECS contexts (batch trajectory
    computation, optimization loops, Monte Carlo analysis) without pulling in Bevy.
 4. **Stability**: Physics crates are insulated from Bevy's rapid release cycle and
    breaking API changes.
@@ -144,17 +149,19 @@ user-extensible models. Prefer enums where the model set is fixed (gravity, atmo
 All of the above mappings happen in three layers:
 
 ```
-jeod_dynamics        (plain Rust structs, pure functions)
+astrodyn_dynamics        (plain Rust structs, pure functions)
     ↕ used by
-jeod_sim             (orchestration: composes jeod_* functions, re-exports types)
+astrodyn             (orchestration: composes astrodyn_* functions, re-exports types)
     ↕ used by
-bevy_jeod (src/)     (derives Component/Resource, defines systems that delegate to jeod_sim)
+astrodyn_bevy        (derives Component/Resource, defines systems that delegate to astrodyn)
 ```
 
-The `jeod_*` crates define algorithms. `jeod_sim` composes them into pipeline stages
-and re-exports all types. The `bevy_jeod` root package depends only on `jeod_sim` —
-switching to another ECS means writing a new glue package that calls the same
-`jeod_sim` functions.
+The `astrodyn_*` crates define algorithms. `astrodyn` composes them into pipeline stages
+and re-exports all types. `astrodyn_bevy` depends only on `astrodyn` —
+switching to another ECS means writing a new glue crate that calls the same
+`astrodyn` functions. `astrodyn_runner` is a parallel non-Bevy consumer of `astrodyn`
+that owns its own state container (used as the Tier 3 test harness, not in the
+production path).
 
 ---
 
@@ -162,20 +169,21 @@ switching to another ECS means writing a new glue package that calls the same
 
 ### 3.1 Core vs. Bevy Split
 
-Every data type exists first as a **plain Rust struct** in a `jeod_*` crate, then gets
-wrapped or re-derived as a Bevy component in the `bevy_jeod` root package (`src/`).
+Every data type exists first as a **plain Rust struct** in a `astrodyn_*` crate, then gets
+wrapped or re-derived as a Bevy component in `astrodyn_bevy`
+(`crates/astrodyn_bevy/src/components/`).
 
 ```rust
-// ── jeod_dynamics/src/state.rs (pure Rust, no Bevy) ─────────────
+// ── astrodyn_dynamics/src/state.rs (pure Rust, no Bevy) ─────────────
 /// Translational state in the integration frame.
 pub struct TranslationalState {
     pub position: DVec3,    // m
     pub velocity: DVec3,    // m/s
 }
 
-// ── src/components.rs (Bevy glue) ───────────────────────────────
+// ── crates/astrodyn_bevy/src/components/state.rs (Bevy glue) ────────
 use bevy::prelude::*;
-use jeod_dynamics::TranslationalState;
+use astrodyn_dynamics::TranslationalState;
 
 // Option A: newtype wrapper
 #[derive(Component, Deref, DerefMut)]
@@ -195,11 +203,11 @@ boilerplate. Option A is the fallback when the core type can't carry Bevy derive
 These are the ECS equivalent of `DynBody`'s member data, decomposed by access pattern —
 components that are read/written together by the same systems stay together.
 
-The structs below live in `jeod_dynamics` (pure Rust). In the Bevy layer they gain
+The structs below live in `astrodyn_dynamics` (pure Rust). In the Bevy layer they gain
 `#[derive(Component)]`.
 
 ```rust
-// ── jeod_dynamics/src/state.rs ──────────────────────────────────
+// ── astrodyn_dynamics/src/state.rs ──────────────────────────────────
 // All types are plain Rust. In the Bevy layer they gain #[derive(Component)].
 
 /// Translational state in the integration frame.
@@ -236,10 +244,10 @@ Bevy type. In a non-ECS context, the integration frame is identified by name or 
 ### 3.3 Force/Torque Types
 
 Each interaction system writes its own force output. The force collection system reads all
-of them and produces `TotalForce`. All types live in `jeod_dynamics` (pure Rust).
+of them and produces `TotalForce`. All types live in `astrodyn_dynamics` (pure Rust).
 
 ```rust
-// ── jeod_dynamics/src/forces.rs ─────────────────────────────────
+// ── astrodyn_dynamics/src/forces.rs ─────────────────────────────────
 
 /// Gravitational acceleration and gradient at the body's position.
 pub struct GravityAcceleration {
@@ -281,10 +289,10 @@ pub struct FrameDerivatives {
 ### 3.4 Reference Frame Types
 
 JEOD's `RefFrame` tree is the backbone of all coordinate transformations. The state
-types live in `jeod_frames` (pure Rust). The tree structure is ECS-specific.
+types live in `astrodyn_frames` (pure Rust). The tree structure is ECS-specific.
 
 ```rust
-// ── jeod_frames/src/state.rs (pure Rust) ────────────────────────
+// ── astrodyn_frames/src/state.rs (pure Rust) ────────────────────────
 
 /// State of a reference frame relative to its parent frame.
 /// Mirrors JEOD's RefFrameState = RefFrameTrans + RefFrameRot.
@@ -318,25 +326,31 @@ pub enum RefFrameKind {
 ```
 
 ```rust
-// ── src/components.rs (Bevy glue) ───────────────────────────────
+// ── crates/astrodyn_bevy/src/components/frame_tree.rs ───────────────
 
-// The frame tree uses Bevy's built-in Parent/Children hierarchy.
-// Marker components identify frame types for queries.
+// The frame tree uses Bevy's built-in `ChildOf` / `Children` relationship
+// (Bevy 0.18 renamed `Parent` to `ChildOf`). Marker components identify
+// frame types for queries: `InertialFrameMarker`, `PlanetFixedFrameMarker`,
+// `BodyFrameMarker`, `IntegrationFrameMarker`.
 
-// Frame tree example:
+// Frame tree example (every node is a Bevy `Entity` with `FrameTransC` /
+// `FrameRotC` / `FrameAngVelC` components and one or more frame markers):
 //
-// Sun.inertial (root)
-//   +-- Earth.inertial [EphemerisFrame]
-//   |     +-- Earth.pfix [PlanetFixedFrame]
-//   |     +-- ISS.composite_body [BodyFrame(iss_entity)]
-//   |     +-- ISS.structure [BodyFrame(iss_entity)]
-//   |     +-- ISS.core_body [BodyFrame(iss_entity)]
-//   +-- Moon.inertial [EphemerisFrame]
-//   +-- Mars.inertial [EphemerisFrame]
+// root.frame [InertialFrameMarker]                              ← RootFrameEntityR
+//   +-- Sun.frame.inertial [InertialFrameMarker]
+//   +-- Earth.frame.inertial [InertialFrameMarker]
+//   |     +-- Earth.frame.pfix [PlanetFixedFrameMarker]
+//   |     +-- ISS.frame [BodyFrameMarker]                       ← FrameEntityC on body
+//   +-- Moon.frame.inertial [InertialFrameMarker]
+//   +-- Mars.frame.inertial [InertialFrameMarker]
 ```
 
-In a non-Bevy ECS, the tree would use that ECS's hierarchy mechanism (e.g., `hecs`
-parent/child relations, or a standalone arena-based tree from `jeod_frames`).
+The arena-shaped `FrameTree` lives in `astrodyn_frames` (used by the non-Bevy
+`astrodyn_runner` harness). The Bevy adapter does **not** mirror it: state lives
+exclusively on the ECS frame entities, and cross-frame queries go through the
+`RelativeFrameState` / `FrameOrigin` `SystemParam`s. Both consumers share the
+read-only graph-traversal algorithms via the `astrodyn::FrameStorage` trait. See
+the [Frame-Tree-ECS-Native](./Frame-Tree-ECS-Native) wiki page for the full design.
 
 ### 3.5 Planet Types
 
@@ -344,7 +358,7 @@ Planets and vehicles share the same state types (TranslationalState, RotationalS
 differentiated by marker components in the ECS layer.
 
 ```rust
-// ── jeod_planet/src/lib.rs (pure Rust) ──────────────────────────
+// ── astrodyn_planet/src/lib.rs (pure Rust) ──────────────────────────
 
 /// Planetary shape parameters (reference ellipsoid).
 pub struct PlanetShape {
@@ -353,7 +367,7 @@ pub struct PlanetShape {
     pub flattening: f64,    // flattening coefficient (1/298.257 for Earth)
 }
 
-// ── jeod_gravity/src/source.rs (pure Rust) ──────────────────────
+// ── astrodyn_gravity/src/source.rs (pure Rust) ──────────────────────
 
 /// Gravity source definition.
 pub struct GravitySource {
@@ -372,7 +386,7 @@ pub enum GravityModel {
     },
 }
 
-// ── jeod_gravity/src/compute.rs (pure Rust) ─────────────────────
+// ── astrodyn_gravity/src/compute.rs (pure Rust) ─────────────────────
 
 /// Pure function: compute gravity acceleration at a position.
 /// No ECS dependency — callable from any context.
@@ -385,11 +399,11 @@ pub fn compute_gravity(
 ### 3.6 Gravity Controls (Vehicle-to-Planet Link)
 
 Each vehicle specifies which planets affect it and how. The core type lives in
-`jeod_gravity` and uses a generic identifier for the source (string name or index).
+`astrodyn_gravity` and uses a generic identifier for the source (string name or index).
 The Bevy layer maps this to `Entity`.
 
 ```rust
-// ── jeod_gravity/src/controls.rs (pure Rust) ────────────────────
+// ── astrodyn_gravity/src/controls.rs (pure Rust) ────────────────────
 
 /// Per-vehicle specification of gravitational interactions.
 pub struct GravityControls<SourceId = String> {
@@ -404,7 +418,7 @@ pub struct GravityControl<SourceId = String> {
     pub compute_gradient: bool,    // tidal gradient needed?
 }
 
-// ── src/components.rs (Bevy glue) ───────────────────────────────
+// ── crates/astrodyn_bevy/src/components/gravity.rs ──────────────────
 
 /// In Bevy, SourceId = Entity for efficient queries.
 pub type BevyGravityControls = GravityControls<Entity>;
@@ -413,11 +427,11 @@ pub type BevyGravityControls = GravityControls<Entity>;
 ### 3.7 Derived State Types
 
 Optional data that computes secondary state representations. The **computation functions**
-live in `jeod_math` (pure Rust). The ECS layer attaches these as components and runs
+live in `astrodyn_math` (pure Rust). The ECS layer attaches these as components and runs
 systems that call the pure functions.
 
 ```rust
-// ── jeod_math/src/orbital_elements.rs (pure Rust) ───────────────
+// ── astrodyn_math/src/orbital_elements.rs (pure Rust) ───────────────
 
 pub struct OrbitalElements {
     pub semi_major_axis: f64,      // m
@@ -436,7 +450,7 @@ pub struct OrbitalElements {
 pub fn cartesian_to_elements(pos: DVec3, vel: DVec3, mu: f64) -> OrbitalElements { ... }
 pub fn elements_to_cartesian(elems: &OrbitalElements, mu: f64) -> (DVec3, DVec3) { ... }
 
-// ── jeod_math/src/orientation.rs (pure Rust) ────────────────────
+// ── astrodyn_math/src/orientation.rs (pure Rust) ────────────────────
 
 pub struct EulerAngles {
     pub sequence: EulerSequence,
@@ -446,7 +460,7 @@ pub struct EulerAngles {
 
 pub fn decompose_euler(matrix: &DMat3, seq: EulerSequence) -> EulerAngles { ... }
 
-// ── jeod_math/src/planet_fixed.rs (pure Rust) ───────────────────
+// ── astrodyn_math/src/planet_fixed.rs (pure Rust) ───────────────────
 
 pub struct PlanetFixedPosition {
     pub latitude: f64,       // rad, geodetic
@@ -459,14 +473,17 @@ pub fn cartesian_to_geodetic(pos: DVec3, shape: &PlanetShape) -> PlanetFixedPosi
 
 ### 3.8 Bevy Components
 
-Component wrappers live in `src/components.rs`. Each wraps a `jeod_sim` type
-with `#[derive(Component)]` and a `C` suffix:
+Component wrappers live in `crates/astrodyn_bevy/src/components/` (split across
+`state.rs`, `gravity.rs`, `frame_tree.rs`, `mass_tree.rs`, …). Each wraps an
+`astrodyn` type with `#[derive(Component)]` and a `C` suffix. Most are now also
+parameterized by a planet phantom (e.g. `TranslationalStateC<P: Planet>`) so the
+compiler refuses to mix bodies integrated in different planet-inertial frames:
 
 ```rust
-// ── src/components.rs ──────────────────────────────────────────
+// ── crates/astrodyn_bevy/src/components/state.rs ────────────────────
 
 #[derive(Component, Deref, DerefMut)]
-pub struct TranslationalStateC(pub TranslationalState);
+pub struct TranslationalStateC<P: Planet>(pub TranslationalState, PhantomData<P>);
 
 #[derive(Component, Deref, DerefMut)]
 pub struct RotationalStateC(pub RotationalState);
@@ -508,53 +525,63 @@ commands.spawn((
 
 ### Execution Schedule
 
-JEOD's integration loop translates to Bevy's `FixedUpdate` schedule with ordered system
-sets. The ordering matches JEOD's `DynManager` sequencing exactly.
+JEOD's integration loop translates to Bevy's `FixedUpdate` schedule, partitioned into
+the seven `AstrodynSet` variants defined in `crates/astrodyn_bevy/src/sets.rs`. The
+ordering matches JEOD's `DynManager` sequencing — JEOD's nine init/update steps
+collapse to seven sets because gravity + atmosphere both run in `Environment`, and
+frame propagation rides inside the integration system as its post-step (issue
+[#362](https://github.com/simnaut/astrodyn/issues/362)).
 
 ```
 FixedUpdate
  |
- |-- TimeUpdateSet
+ |-- AstrodynSet::TimeUpdate
  |     '-- time_advance_system            // advance TAI, compute UTC/UT1/TDB/GMST
  |
- |-- EphemerisUpdateSet                   // .after(TimeUpdateSet)
+ |-- AstrodynSet::EphemerisUpdate         // .after(TimeUpdate)
  |     |-- ephemeris_update_system        // update planet positions from DE4xx
- |     '-- planet_rotation_system         // update planet-fixed frame rotations (RNP)
+ |     '-- planet_fixed_rotation_system   // update planet-fixed frame rotations (RNP)
  |
- |-- EnvironmentSet                       // .after(EphemerisUpdateSet)
+ |-- AstrodynSet::Environment             // .after(EphemerisUpdate)
  |     |-- gravity_computation_system     // for each body: spherical harmonics accel
  |     '-- atmosphere_update_system       // compute density at body positions
  |
- |-- InteractionSet                       // .after(EnvironmentSet)
- |     |-- aerodynamic_force_system       // F_drag = 0.5 * rho * v^2 * Cd * A
- |     |-- flat_plate_srp_system      // solar radiation pressure
+ |-- AstrodynSet::Interaction             // .after(Environment)
+ |     |-- aero_drag_system               // F_drag = 0.5 * rho * v^2 * Cd * A
+ |     |-- flat_plate_srp_system          // solar radiation pressure (flat plate)
+ |     |-- cannonball_srp_system          // solar radiation pressure (cannonball)
  |     '-- gravity_torque_system          // gravity gradient torque
  |
- |-- ForceCollectionSet                   // .after(InteractionSet)
- |     '-- force_collection_system        // sum all force components -> TotalForce
+ |-- AstrodynSet::ForceCollection         // .after(Interaction)
+ |     |-- force_collection_system        // sum all force components -> TotalForce
+ |     '-- wrench_aggregation_system      // composite-rigid-body wrench accumulation
  |
- |-- IntegrationSet                       // .after(ForceCollectionSet)
- |     |-- integration_system             // propagate state via RK4/GJ/etc.
- |     '-- frame_propagation_system       // update attached body & child frames
+ |-- AstrodynSet::Integration             // .after(ForceCollection)
+ |     |-- integration_system             // propagate state via RK4/GJ/ABM4
+ |     |-- sync_body_to_frame_system      // mirror body state into frame entity
+ |     |-- frame_switch_system            // distance-triggered re-parenting
+ |     '-- propagate_state_from_root_post_integration_system  // kinematic walk
  |
- '-- DerivedStateSet                      // .after(IntegrationSet)
+ '-- AstrodynSet::DerivedState            // .after(Integration)
        |-- orbital_elements_system        // Cartesian -> Keplerian
        |-- euler_angles_system            // quaternion -> Euler angles
-       |-- planet_fixed_system            // inertial -> geodetic coords
-       '-- lvlh_system                    // compute LVLH frame state
+       |-- geodetic_system                // inertial -> geodetic coords
+       |-- lvlh_system                    // compute LVLH frame state
+       |-- solar_beta_system              // solar beta angle
+       '-- earth_lighting_system          // shadow / illumination geometry
 ```
 
 ### System Ordering in Code
 
 ```rust
 app.configure_sets(FixedUpdate, (
-    TimeUpdateSet,
-    EphemerisUpdateSet.after(TimeUpdateSet),
-    EnvironmentSet.after(EphemerisUpdateSet),
-    InteractionSet.after(EnvironmentSet),
-    ForceCollectionSet.after(InteractionSet),
-    IntegrationSet.after(ForceCollectionSet),
-    DerivedStateSet.after(IntegrationSet),
+    AstrodynSet::TimeUpdate,
+    AstrodynSet::EphemerisUpdate.after(AstrodynSet::TimeUpdate),
+    AstrodynSet::Environment.after(AstrodynSet::EphemerisUpdate),
+    AstrodynSet::Interaction.after(AstrodynSet::Environment),
+    AstrodynSet::ForceCollection.after(AstrodynSet::Interaction),
+    AstrodynSet::Integration.after(AstrodynSet::ForceCollection),
+    AstrodynSet::DerivedState.after(AstrodynSet::Integration),
 ));
 ```
 
@@ -585,25 +612,25 @@ multi-stage logic contained rather than spreading it across the schedule.
 
 ### Key System Signatures
 
-Bevy systems are thin wrappers that query components and delegate to `jeod_*` pure
+Bevy systems are thin wrappers that query components and delegate to `astrodyn_*` pure
 functions. This keeps the physics testable without Bevy.
 
 ```rust
-// ── src/systems.rs ─────────────────────────────────────────────
+// ── crates/astrodyn_bevy/src/systems/ ──────────────────────────
 
 fn gravity_computation_system(
     mut bodies: Query<(&TranslationalState, &BevyGravityControls, &mut GravityAcceleration)>,
     sources: Query<(&GravitySource, &RefFrameState), With<Planet>>,
 ) {
     for (state, controls, mut accel) in &mut bodies {
-        // Delegate to pure function from jeod_gravity
-        *accel = jeod_gravity::compute_all_gravity(
+        // Delegate to pure function from astrodyn_gravity
+        *accel = astrodyn_gravity::compute_all_gravity(
             state.position, controls, |entity| sources.get(entity),
         );
     }
 }
 
-// ── src/systems.rs ─────────────────────────────────────────────
+// ── crates/astrodyn_bevy/src/systems/ ──────────────────────────
 
 fn integration_system(
     mut bodies: Query<(
@@ -614,8 +641,8 @@ fn integration_system(
     integ_state: Res<IntegrationState>,
 ) {
     for (force, mass, config, mut trans, mut rot, mut derivs) in &mut bodies {
-        // Delegate to pure function from jeod_dynamics
-        jeod_dynamics::integrate_step(
+        // Delegate to pure function from astrodyn_dynamics
+        astrodyn_dynamics::integrate_step(
             &force, mass, config, &mut trans, &mut rot, &mut derivs,
             integ_state.method, integ_state.dt,
         );
@@ -629,19 +656,23 @@ fn integration_system(
 
 ### Crate Organization
 
-The workspace has three layers: **core physics crates** (`jeod_*`), the **orchestration
-crate** (`jeod_sim`), and the **Bevy glue layer** (the `bevy_jeod` root package under
-`src/`). The root package depends only on `jeod_sim` — see
-[Section 1: Portability Goal](#portability-goal).
+The workspace has three layers: **core physics crates** (`astrodyn_*`), the
+**orchestration crate** `astrodyn` (the workspace root package under `src/`),
+and the **Bevy glue crate** `astrodyn_bevy` (under `crates/astrodyn_bevy/`).
+`astrodyn_bevy` depends only on `astrodyn` + `bevy` — see
+[Section 1: Portability Goal](#portability-goal). The parallel
+`astrodyn_runner` (under `crates/astrodyn_runner/`) is a non-Bevy consumer of
+`astrodyn` used as the in-workspace test harness for Tier 3 cross-validation
+and offline propagation.
 
 ```
-bevy_jeod/                               # workspace root
+astrodyn/                               # workspace root
 |
 +-- crates/
 |   |
 |   | ── CORE LAYER (pure Rust, no Bevy dependency) ───────────────
 |   |
-|   +-- jeod_math/                       # f64 math, quaternions, orbital elements
+|   +-- astrodyn_math/                       # f64 math, quaternions, orbital elements
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- quaternion.rs            # JEOD quaternion conventions (scalar-first)
@@ -650,21 +681,21 @@ bevy_jeod/                               # workspace root
 |   |       +-- planet_fixed.rs          # geodetic coordinate conversions
 |   |       +-- lvlh.rs                  # LVLH frame computation
 |   |
-|   +-- jeod_time/                       # Time scales and conversions
+|   +-- astrodyn_time/                       # Time scales and conversions
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- scales.rs               # TAI, UTC, UT1, TDB, TT, GMST, MET types
 |   |       +-- converters.rs           # time scale conversions (leap seconds, UT1-TAI)
 |   |       +-- sim_time.rs             # SimulationTime state struct
 |   |
-|   +-- jeod_frames/                     # Reference frame state and transformations
+|   +-- astrodyn_frames/                     # Reference frame state and transformations
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- state.rs                # RefFrameState, RefFrameTrans, RefFrameRot
 |   |       +-- transform.rs           # relative state computation, frame composition
 |   |       +-- tree.rs                 # arena-based frame tree (for non-ECS use)
 |   |
-|   +-- jeod_gravity/                    # Gravity models and computation
+|   +-- astrodyn_gravity/                    # Gravity models and computation
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- source.rs              # GravitySource, GravityModel
@@ -676,18 +707,18 @@ bevy_jeod/                               # workspace root
 |   |       +-- moon_grail150.bin
 |   |       +-- mars_mro110b2.bin
 |   |
-|   +-- jeod_ephemeris/                  # Ephemeris readers
+|   +-- astrodyn_ephemeris/                  # Ephemeris readers
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- de4xx.rs               # JPL DE4xx binary reader (Chebyshev interpolation)
 |   |
-|   +-- jeod_atmosphere/                 # Atmosphere models
+|   +-- astrodyn_atmosphere/                 # Atmosphere models
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- model.rs              # Atmosphere trait
 |   |       +-- met.rs                # Marshall Engineering Thermosphere tables
 |   |
-|   +-- jeod_dynamics/                   # State types, integration methods, force collection
+|   +-- astrodyn_dynamics/                   # State types, integration methods, force collection
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- state.rs              # TranslationalState, RotationalState
@@ -696,96 +727,104 @@ bevy_jeod/                               # workspace root
 |   |       +-- integration.rs        # RK4, RKF45, Gauss-Jackson, LSODE (pure functions)
 |   |       +-- body_action.rs        # initialization from orbital elements, LVLH, NED
 |   |
-|   +-- jeod_interactions/               # Force/torque computation
+|   +-- astrodyn_interactions/               # Force/torque computation
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- aerodynamics.rs       # drag computation (pure function)
 |   |       +-- radiation.rs          # SRP computation (pure function)
 |   |       +-- gravity_torque.rs     # gradient torque (pure function)
 |   |
-|   +-- jeod_planet/                     # Planet data and presets
+|   +-- astrodyn_planet/                     # Planet data and presets
 |   |   +-- src/
 |   |       +-- lib.rs
 |   |       +-- shape.rs             # PlanetShape
 |   |       +-- presets.rs           # Earth, Moon, Mars, Sun constants
 |   |       +-- rnp.rs              # precession, nutation, polar motion
 |   |
-|   | ── ORCHESTRATION LAYER (ECS-agnostic pipeline) ──────────────
+|   | ── BEVY GLUE LAYER (thin, delegates to astrodyn) ───────────
 |   |
-|   +-- jeod_sim/                        # Pipeline orchestration, Simulation runner
+|   +-- astrodyn_bevy/                   # Bevy ECS adapter (depends on astrodyn + bevy only)
 |   |   +-- src/
-|   |       +-- lib.rs
-|   |       +-- atmosphere.rs            # AtmosphereModel, AtmosphereConfig, evaluate_atmosphere()
-|   |       +-- gravity.rs              # accumulate_gravity()
-|   |       +-- forces.rs              # collect_and_resolve_forces()
-|   |       +-- integration.rs         # integrate_body()
-|   |       +-- validation.rs          # validate_body() -> Result<(), Vec<ValidationError>>
-|   |       +-- pipeline.rs            # PipelineStage enum, PIPELINE_ORDER
-|   |       +-- simulation.rs          # Simulation, SimBody, GravitySourceEntry
+|   |       +-- lib.rs                   # AstrodynPlugin, resources, schedule set ordering
+|   |       +-- components/              # Component wrappers (state, gravity, mass_tree, frame_tree, ...)
+|   |       +-- systems/                 # All Bevy systems delegating to astrodyn
+|   |       +-- sets.rs                  # AstrodynSet schedule sets
+|   |       +-- frame_param.rs           # RelativeFrameState / FrameOrigin SystemParams
+|   |       +-- frame_attach_system.rs   # frame-attached body propagation
+|   |       +-- mass_tree.rs             # MassChildOf walks, composite_mass_system
+|   |       +-- kinematic_propagation.rs # JEOD-style propagate_state_from_structure
+|   |       +-- recipes.rs               # Re-export of astrodyn::recipes
+|   |       +-- validation.rs            # Runtime invariant checks
 |   |
-|   | ── BEVY GLUE LAYER (thin, delegates to jeod_sim) ───────────
+|   | ── PARALLEL NON-BEVY CONSUMER (in-workspace test harness) ──
 |   |
-|   (Lives in root package: src/)
-|   +-- src/
-|       +-- lib.rs                       # JeodPlugin, resources, schedule set ordering
-|       +-- components.rs                # Component wrappers (TranslationalStateC, etc.)
-|       +-- systems.rs                   # All Bevy systems delegating to jeod_sim
-|       +-- sets.rs                      # JeodSet schedule sets
-|       +-- validation.rs               # Runtime invariant checks
+|   +-- astrodyn_runner/                 # Standalone arena-state Simulation harness
+|   |   +-- src/                         # depends on astrodyn + each astrodyn_* crate it uses
+|   |       +-- lib.rs                   # Simulation, SimBody, FrameTree (arena), ...
 |   |
-|   | ── TEST INFRASTRUCTURE ──────────────────────────────────────
+|   | ── VERIFICATION / FIXTURES ────────────────────────────────
 |   |
-|   +-- jeod_test_data/                  # JEOD file parsers (no Bevy dependency)
-|       +-- src/
-|           +-- lib.rs
-|           +-- py_data.rs              # Python data file parser (trick.attach_units)
-|           +-- dat_parser.rs           # whitespace-delimited numeric tables
-|           +-- gravity_verif.rs        # parses verif_out.txt -> GravityTestCase
-|           +-- reference_state.rs      # parses reference_*_trans_state.py
-|           +-- leap_seconds.rs         # parses Leap_Second.dat
+|   +-- astrodyn_verif_jeod/             # JEOD parsers, fixtures, Tier 3 trajectory tests
+|   +-- astrodyn_verif_parity/           # runner ↔ Bevy parity tests + KNOWN_PARITY_GAPS
 |
-+-- examples/
-|   +-- kepler_orbit.rs                  # simple two-body orbit (Bevy)
-|   +-- leo_drag.rs                      # LEO with drag (no Bevy, jeod_* only)
-|   +-- batch_propagation.rs             # no-ECS batch trajectory (jeod_* only)
+| ── ORCHESTRATION LAYER (workspace root, ECS-agnostic pipeline) ──
++-- src/                                 # the `astrodyn` crate (`Cargo.toml` at workspace root)
+|   +-- lib.rs                           # public re-exports, prelude
+|   +-- atmosphere.rs                    # evaluate_atmosphere()
+|   +-- gravity.rs                       # accumulate_gravity()
+|   +-- forces.rs                        # collect_and_resolve_forces()
+|   +-- integration.rs                   # integrate_body()
+|   +-- validation.rs                    # validate_body() -> Result<(), Vec<ValidationError>>
+|   +-- pipeline.rs                      # PipelineStage enum, PIPELINE_ORDER
+|   +-- frame_orchestration.rs           # frame-tree compose / origin shifts
+|   +-- vehicle_builder.rs               # typestate VehicleBuilder
+|   +-- recipes/                         # constants, earth, mars, moon, orbital_elements, ...
+|   +-- ...
 |
-+-- data/                                # runtime data assets
-    +-- gravity/                         # spherical harmonics coefficient files
-    +-- time/                            # leap seconds, UT1 corrections
-    +-- ephemeris/                        # DE421.bsp binary files
++-- xtask/                               # cargo xtask regenerate-tier3 driver
++-- trick/                               # Docker-based JEOD reference-CSV regen tooling
 ```
+
+JEOD's data files are parsed inside `astrodyn_verif_jeod` (parsers + fixtures
+were redistributed there in [#387](https://github.com/simnaut/astrodyn/issues/387);
+the older standalone `jeod_test_data` crate has been retired). The verbatim
+NASA JEOD source mirror under
+`crates/astrodyn_verif_jeod/test_data/jeod_inputs/` is committed to the
+repository, so all three tiers run on a fresh clone with no `$JEOD_HOME`.
 
 **Dependency graph:**
 ```
-                     jeod_quantities
+                     astrodyn_quantities
                   (uom + phantom tags + Qty3<D, F> +
                    NormalizedQuat + FrameTransform<From, To>)
                             ^
                             |
                   ──────────┴──────────
-                  | every jeod_* crate |
+                  | every astrodyn_* crate |
                   ─────────────────────
                             |
-jeod_math  <── jeod_dynamics  <── jeod_interactions
+astrodyn_math  <── astrodyn_dynamics  <── astrodyn_interactions
    ^              ^                      |
    |              |                      v
-jeod_time    jeod_gravity          jeod_atmosphere
+astrodyn_time    astrodyn_gravity          astrodyn_atmosphere
    ^              ^
    |              |
-jeod_frames  jeod_ephemeris    jeod_planet
+astrodyn_frames  astrodyn_ephemeris    astrodyn_planet
                                      |
-     All jeod_* are pure Rust        |
+     All astrodyn_* are pure Rust        |
      ────────────────────────────────┘
               |
               v
-     jeod_sim (orchestration: composes jeod_* functions, zero Bevy dep)
+     astrodyn (workspace root: composes astrodyn_* functions, zero Bevy dep)
               |
-              v
-     bevy_jeod (src/) — unified Bevy glue (thin, delegates to jeod_sim)
+        ┌─────┴─────────────────────────────────┐
+        v                                       v
+  astrodyn_bevy (Bevy glue, depends on        astrodyn_runner (in-workspace
+   astrodyn + bevy)                            test harness; Tier 3 + offline)
 ```
 
-`jeod_quantities` (added in [#101](https://github.com/simnaut/bevy_jeod/issues/101) Phase 0) sits at the bottom of the DAG. Every
-other `jeod_*` crate depends on it for typed quantities, phantom frame/time-scale
+`astrodyn_quantities` (added in [#101](https://github.com/simnaut/astrodyn/issues/101) Phase 0) sits at the bottom of the DAG. Every
+other `astrodyn_*` crate depends on it for typed quantities, phantom frame/time-scale
 tags, and the `F64Ext` facade. See §8 "Phase 8: Type-System Refactor" and
 [Type-System](./Type-System) for the architecture and rationale.
 
@@ -793,11 +832,11 @@ tags, and the `F64Ext` facade. See §8 "Phase 8: Type-System Refactor" and
 
 The codebase has three layers:
 
-1. **`jeod_*` crates** — Pure physics algorithms and data types. Zero Bevy dependency.
+1. **`astrodyn_*` crates** — Pure physics algorithms and data types. Zero Bevy dependency.
    Define per-function operations (gravity evaluation, RK4 step, drag computation, etc.).
 
-2. **`jeod_sim` crate** — ECS-agnostic orchestration. Zero Bevy dependency. Composes
-   `jeod_*` functions into pipeline stages and provides:
+2. **`astrodyn` crate** — ECS-agnostic orchestration. Zero Bevy dependency. Composes
+   `astrodyn_*` functions into pipeline stages and provides:
    - **Per-body functions** (primary API for ECS adapters): `accumulate_gravity()`,
      `evaluate_atmosphere()`, `collect_and_resolve_forces()`, `integrate_body()`,
      `validate_body()`. All borrow-based — the ECS world remains the source of truth.
@@ -806,44 +845,56 @@ The codebase has three layers:
    - **`PipelineStage` enum** and `PIPELINE_ORDER`: canonical stage ordering that any
      adapter must respect.
 
-3. **`bevy_jeod` root package** (`src/`) — Thin Bevy glue. All system functions,
-   component definitions, schedule sets, plugin registration, and validation live in
-   a single unified package. Each system queries components and delegates to `jeod_sim`
-   per-body functions.
+3. **`astrodyn_bevy` crate** (`crates/astrodyn_bevy/`) — Thin Bevy glue. All
+   system functions, component definitions, schedule sets, plugin registration,
+   and validation live in a single unified crate. Each system queries components
+   and delegates to `astrodyn` per-body functions.
 
-**Why three layers?** The original two-layer design (`jeod_*` + Bevy glue) kept
+**Why three layers?** The original two-layer design (`astrodyn_*` + Bevy glue) kept
 physics portable, but the orchestration logic — pipeline ordering, gravity accumulation,
 frame transform composition, force contribution assembly, integration routing, and
 validation — lived exclusively in Bevy system code. A non-Bevy ECS user would have
-had to reverse-engineer ~10 systems to build a working simulation loop. The `jeod_sim`
+had to reverse-engineer ~10 systems to build a working simulation loop. The `astrodyn`
 layer extracts this orchestration into a single, Bevy-free crate that any ECS (or no
 ECS) can use directly.
 
-The `bevy_jeod` root package depends **only** on `jeod_sim` and `bevy` — never on
-`jeod_*` crates directly. `jeod_sim` re-exports all types that ECS adapters need,
-making it the single API surface. The `jeod_*` and `jeod_sim` crates have **no**
-Bevy dependency and can be used standalone.
+`astrodyn_bevy` depends **only** on `astrodyn` and `bevy` — never on `astrodyn_*`
+crates directly. `astrodyn` re-exports all types that ECS adapters need, making it
+the **single API surface for the production path** (every Bevy system, every
+mission crate, every downstream consumer that ships in a real simulation reads the
+workspace through `astrodyn` and only through `astrodyn`; #360 scoped this rule
+explicitly). The `astrodyn_*` and `astrodyn` crates have **no** Bevy dependency and
+can be used standalone.
+
+The workspace also contains the parallel non-Bevy consumer `astrodyn_runner`
+(`crates/astrodyn_runner/`), which owns its own state container and *does* depend
+directly on the physics crates it constructs by hand. The runner is a test
+harness — Tier 3 cross-validation tests, batch propagation, scripting — and is
+never published as a mission consumer. See `CLAUDE.md` for the full
+`astrodyn_bevy` vs `astrodyn_runner` asymmetry rules.
 
 ### Top-Level Plugin Composition
 
-All Bevy glue lives in a single `JeodPlugin` in the root package (`src/lib.rs`).
-The plugin registers resources, configures schedule set ordering, and adds all
-systems inline — there are no separate sub-plugins per domain.
+All Bevy glue lives in a single `AstrodynPlugin` in
+`crates/astrodyn_bevy/src/lib.rs` (renamed from `JeodPlugin` in
+[#392](https://github.com/simnaut/astrodyn/issues/392)). The plugin registers
+resources, configures schedule set ordering, and adds all systems inline —
+there are no separate sub-plugins per domain.
 
 ```rust
-pub struct JeodPlugin;
+pub struct AstrodynPlugin;
 
-impl Plugin for JeodPlugin {
+impl Plugin for AstrodynPlugin {
     fn build(&self, app: &mut App) {
         // Insert resources (SimulationTime, EphemerisData, etc.)
-        // Configure JeodSet schedule set ordering in FixedUpdate
+        // Configure AstrodynSet schedule set ordering in FixedUpdate
         // Add all systems (time, gravity, integration, derived states, etc.)
-        //   each assigned to the appropriate JeodSet
+        //   each assigned to the appropriate AstrodynSet
     }
 }
 ```
 
-Users add `JeodPlugin` to get the full simulation pipeline. Since all systems
+Users add `AstrodynPlugin` to get the full simulation pipeline. Since all systems
 live in one plugin, selective opt-in is done by which components are spawned
 on entities, not by choosing sub-plugins.
 
@@ -887,30 +938,33 @@ fn kepler_orbit_period_matches_analytical() {
 
 ### Tier 2: Component Tests Against JEOD Reference Values
 
-Use JEOD's own test data files (read unmodified from `../jeod`) via the `jeod_test_data`
-crate. See [Section 7](#7-jeod-data-ingestion) for parser details.
+Use JEOD's own test data files via the parsers in `astrodyn_verif_jeod`. The JEOD
+input mirror lives in `crates/astrodyn_verif_jeod/test_data/jeod_inputs/`,
+committed to the repository so all three tiers run on a fresh clone with no
+`$JEOD_HOME`. See [Section 7](#7-jeod-data-ingestion) for parser details.
 
 ```rust
-use jeod_test_data::{reference_states, gravity_test_cases, orbital_init_data};
+use astrodyn_verif_jeod::{reference_states, gravity_test_cases, orbital_init_data};
 
 #[test]
 fn iss_reference_inertial_state() {
-    // Source: jeod/models/dynamics/body_action/verif/SIM_orbinit/
+    // Source: models/dynamics/body_action/verif/SIM_orbinit/
     //         Modified_data/ISS/reference_inertial_trans_state.py
-    let expected = reference_states("../jeod", "ISS", "inertial");
+    // (read from crates/astrodyn_verif_jeod/test_data/jeod_inputs/)
+    let expected = reference_states("ISS", "inertial");
     // expected.position = [1244540.53, 5655938.85, 3425643.22]
     // expected.velocity = [-6003.833051, -1469.496044, 4590.511776]
 
-    let init = orbital_init_data("../jeod", "ISS", "trans_Orbit_inertial_body_set01");
+    let init = orbital_init_data("ISS", "trans_Orbit_inertial_body_set01");
     let state = propagate_from_elements(&init);
     assert_dvec3_near!(state.position, expected.position, 1.0);  // 1m tolerance
 }
 
 #[test]
 fn earth_gravity_at_known_positions() {
-    // Source: jeod/models/environment/gravity/verif/unit_tests/
+    // Source: models/environment/gravity/verif/unit_tests/
     //         grav_geospherical/data/verif_out.txt
-    for case in gravity_test_cases("../jeod") {
+    for case in gravity_test_cases() {
         let result = gravity_source.compute(case.position, case.degree, case.order);
         assert_dvec3_near!(result.accel, case.expected_accel, 1e-12);
         assert_near!(result.potential, case.expected_potential, 1e-6);
@@ -919,10 +973,10 @@ fn earth_gravity_at_known_positions() {
 
 #[test]
 fn euler_angle_decomposition() {
-    // Source: jeod/models/dynamics/derived_state/verif/unit_tests/
+    // Source: models/dynamics/derived_state/verif/unit_tests/
     //         euler_derived_state_ut.cc
     // 6 test cases with rotation matrix -> expected Euler angles
-    for case in euler_test_cases("../jeod") {
+    for case in euler_test_cases() {
         let result = euler_decompose(case.matrix, case.sequence);
         assert_dvec3_near!(result, case.expected_angles, 1e-14);
     }
@@ -932,13 +986,13 @@ fn euler_angle_decomposition() {
 ### Tier 3: Trajectory Cross-Validation
 
 Generate reference trajectories by running JEOD's verification sims inside a Rocky 9
-Docker container with Trick 25, then compare against bevy_jeod propagation from
+Docker container with Trick 25, then compare against astrodyn propagation from
 identical initial conditions.
 
 **Docker workflow:**
 
 ```bash
-# Build the container (from bevy_jeod root, with trick/ and jeod/ as siblings)
+# Build the container (from astrodyn root, with trick/ and jeod/ as siblings)
 docker build -f trick/Dockerfile -t jeod-trick ..
 
 # Generate reference CSVs (runs JEOD sims, exports to test_data/)
@@ -993,19 +1047,30 @@ display — JSON contains only errors.
 
 **Two complementary Tier 3 test paths:**
 
-1. **Simulation-vs-JEOD** (`jeod_sim/tests/tier3_sim_*.rs`): runs
-   `jeod_sim::Simulation::step()` from JEOD initial conditions and compares
-   against JEOD Trick CSV output at each checkpoint. Validates the production
-   code path against NASA's reference.
+1. **Simulation-vs-JEOD** (`crates/astrodyn_verif_jeod/tests/tier3_sim_*.rs`):
+   runs `astrodyn_runner::Simulation::step()` from JEOD initial conditions and
+   compares against JEOD Trick CSV output at each checkpoint. Validates the
+   `astrodyn` pipeline (driven by the runner harness) against NASA's reference.
 
-2. **Bevy-vs-Simulation** (`tests/cross_parity.rs`): runs both a Bevy App
-   (with full plugin pipeline) and a `jeod_sim::Simulation` from the same
-   initial conditions and asserts `f64::to_bits()` equality. Proves the Bevy
-   ECS wiring introduces zero numerical drift. All test functions use the
-   `tier3_` prefix for CI filtering.
+2. **Bevy-vs-Simulation parity** (`crates/astrodyn_verif_parity/tests/bevy_parity_*.rs`):
+   runs both a Bevy `App` (with full `AstrodynPlugin` pipeline) and an
+   `astrodyn_runner::Simulation` from the same initial conditions and asserts
+   `f64::to_bits()` equality. The
+   [`VerificationCaseParityExt::run_and_assert_parity`] trait + the
+   [`SimulationBuilderBevyExt::populate_app`] bridge (issue
+   [#389](https://github.com/simnaut/astrodyn/issues/389)) drive both paths from
+   one `VerificationCase`. The `parity_coverage.rs` meta-test enforces the
+   superset invariant `tier3_topics ⊂ bevy_parity_topics ∪ KNOWN_PARITY_GAPS`,
+   so a new `tier3_*` topic that lands without either a parity wrapper or a
+   `KNOWN_PARITY_GAPS` exemption fails CI.
 
-Together: **Bevy ≡ Simulation ≈ JEOD**. Any ECS adapter using `jeod_sim`
-matches Bevy (bit-identical) and JEOD (within Tier 3 tolerances).
+Together: **Bevy ≡ Simulation ≈ JEOD**. The Bevy adapter inherits Tier 3
+coverage **transitively** for every topic that has a `runner ↔ bevy` parity
+sibling; the long tail (multi-planet scenarios, pre-recipe siblings,
+analytical-only tests, scenarios with `pre_step` ephemeris updates that need a
+Bevy-side `SimContext` impl — see issue
+[#395](https://github.com/simnaut/astrodyn/issues/395)) is documented in
+`KNOWN_PARITY_GAPS` for incremental closure.
 
 **Results:**
 
@@ -1058,7 +1123,7 @@ can be added/removed freely, so these invariants must be tracked and enforced ex
 
 ### Three-part system
 
-**1. Catalog** — [JEOD_invariants.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_invariants.md)
+**1. Catalog** — [JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md)
 
 A table of every known JEOD invariant, organized by section (DB=DynBody, MA=Mass,
 GV=Gravity, etc.). Each row has:
@@ -1104,7 +1169,7 @@ Bidirectional consistency test:
 When reading JEOD source and encountering a `MessageHandler::fail()`, `error()`, assert,
 or structural guarantee not already in the catalog:
 
-1. Add a row to [JEOD_invariants.md](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_invariants.md) with the next tag in the section (e.g., `DB.28`).
+1. Add a row to [JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md) with the next tag in the section (e.g., `DB.28`).
 2. Add `// JEOD_INV: DB.28 — description` at the enforcement site in our code, or mark
    the catalog entry `deferred`/`n/a` if we don't enforce it yet.
 3. Run `cargo test --test invariant_coverage` to verify consistency.
@@ -1127,16 +1192,30 @@ and 25 are n/a for ECS architecture. The remaining 2 are not yet enforced.
 
 ## 7. JEOD Data Ingestion
 
-### The `jeod_test_data` Crate
+### The `astrodyn_verif_jeod` crate
 
-A standalone crate (no Bevy dependency) that reads JEOD's original files unmodified from
-a local JEOD checkout. It provides parsed, typed Rust structs for use in tests.
+The JEOD parsers and fixtures live in `astrodyn_verif_jeod`
+(`crates/astrodyn_verif_jeod/`). They were originally housed in a standalone
+`jeod_test_data` crate; [#387](https://github.com/simnaut/astrodyn/issues/387)
+redistributed them into `astrodyn_verif_jeod` (and per-domain regen binaries —
+`extract_grav_coeffs`, `extract_planet_pfixposn`, etc. — into the owner crates).
+
+The verbatim NASA JEOD source mirror lives under
+`crates/astrodyn_verif_jeod/test_data/jeod_inputs/` and is **committed to the
+repository**, so all three test tiers run on a fresh clone with no `$JEOD_HOME`
+set. The standard NASA `JEOD_HOME` env var (the older `JEOD_PATH` alias was
+retired in [#239](https://github.com/simnaut/astrodyn/issues/239)) is required
+only for fixture regeneration after a JEOD upgrade.
 
 ### File Parsability Assessment
 
 JEOD's data files fall into three categories:
 
 #### Directly parseable (no modification needed)
+
+All paths below are relative to the in-repo mirror at
+`crates/astrodyn_verif_jeod/test_data/jeod_inputs/` (which mirrors the upstream
+JEOD layout one-for-one).
 
 | File | Location | Format | Parser |
 |------|----------|--------|--------|
@@ -1232,34 +1311,34 @@ regex: double\s+(\w+)\[3\]\s*=\s*\{([^}]+)\}
 
 ### Complete Parser Inventory
 
+The parser surface lives in `astrodyn_verif_jeod`. By default each helper reads
+from the in-repo mirror under
+`crates/astrodyn_verif_jeod/test_data/jeod_inputs/`; callers can override with an
+explicit path or `$JEOD_HOME` for fixture regeneration.
+
 ```rust
-// jeod_test_data/src/lib.rs
+// crates/astrodyn_verif_jeod/src/lib.rs (and submodules)
 
 /// Parse JEOD Python data files with optional trick.attach_units() stripping.
 /// Works for orbital elements, mass properties, attitude, rate definitions.
 pub fn parse_py_data(path: &Path) -> Vec<JeodPyValue>;
 
 /// Parse reference state vectors from reference_*_trans_state.py files.
-/// Returns position[3] and velocity[3].
-pub fn reference_states(jeod_root: &str, vehicle: &str, frame: &str)
-    -> TranslationalState;
+pub fn reference_states(vehicle: &str, frame: &str) -> TranslationalState;
 
 /// Parse orbital initialization data from trans_Orbit_*.py files.
 /// Returns orbital elements with units already converted (deg->rad, km->m).
-pub fn orbital_init_data(jeod_root: &str, vehicle: &str, init_name: &str)
-    -> OrbitalInitData;
+pub fn orbital_init_data(vehicle: &str, init_name: &str) -> OrbitalInitData;
 
 /// Parse gravity verification test cases from verif_out.txt.
 /// Returns 40 test cases with (position, degree, order, expected accel/grad/pot).
-pub fn gravity_test_cases(jeod_root: &str) -> Vec<GravityTestCase>;
+pub fn gravity_test_cases() -> Vec<GravityTestCase>;
 
 /// Parse Leap_Second.dat into a leap second table.
-/// Returns Vec<(mjd, tai_minus_utc)>.
-pub fn leap_second_table(jeod_root: &str) -> Vec<LeapSecondEntry>;
+pub fn leap_second_table() -> Vec<LeapSecondEntry>;
 
 /// Parse Euler angle test vectors from euler_derived_state_ut.cc.
-/// Returns 6 test cases with (matrix, expected angles, sequence).
-pub fn euler_test_cases(jeod_root: &str) -> Vec<EulerTestCase>;
+pub fn euler_test_cases() -> Vec<EulerTestCase>;
 ```
 
 ---
@@ -1270,10 +1349,10 @@ pub fn euler_test_cases(jeod_root: &str) -> Vec<EulerTestCase>;
 
 **Goal:** A dot orbiting a point mass in Bevy's `FixedUpdate`.
 
-**Core crates:** `jeod_math`, `jeod_dynamics` (minimal), `jeod_gravity` (point mass only),
-`jeod_frames` (minimal)
+**Core crates:** `astrodyn_math`, `astrodyn_dynamics` (minimal), `astrodyn_gravity` (point mass only),
+`astrodyn_frames` (minimal)
 
-**Bevy glue:** `bevy_jeod` root package (`src/`)
+**Bevy glue:** `astrodyn_bevy` (`crates/astrodyn_bevy/`)
 
 **Deliver:**
 - `DVec3`/`DQuat`/`DMat3` math operations (using `glam` f64 types)
@@ -1283,7 +1362,7 @@ pub fn euler_test_cases(jeod_root: &str) -> Vec<EulerTestCase>;
 - Point-mass gravity computation + Bevy gravity system
 - Minimal reference frame hierarchy (inertial root + one body frame)
 - `OrbitalElements` derived state
-- `batch_propagation.rs` example using `jeod_*` crates with no Bevy
+- `batch_propagation.rs` example using `astrodyn_*` crates with no Bevy
 
 **Verify with:**
 - Kepler orbit conserves energy and angular momentum to machine precision
@@ -1294,10 +1373,10 @@ pub fn euler_test_cases(jeod_root: &str) -> Vec<EulerTestCase>;
 
 **Goal:** J2+ spherical harmonics gravity, time system, basic ephemeris.
 
-**Core crates:** `jeod_gravity` (spherical harmonics), `jeod_time`, `jeod_ephemeris`,
-`jeod_planet`, `jeod_test_data`
+**Core crates:** `astrodyn_gravity` (spherical harmonics), `astrodyn_time`, `astrodyn_ephemeris`,
+`astrodyn_planet`, `astrodyn_verif_jeod`
 
-**Bevy glue:** `bevy_jeod` root package (`src/`)
+**Bevy glue:** `astrodyn_bevy` (`crates/astrodyn_bevy/`)
 
 **Deliver:**
 - Full spherical harmonics gravity engine (port of `spherical_harmonics_calc_nonspherical.cc`)
@@ -1317,9 +1396,9 @@ pub fn euler_test_cases(jeod_root: &str) -> Vec<EulerTestCase>;
 
 **Goal:** 6-DOF dynamics with rotational state and multi-body attachment.
 
-**Core crates:** `jeod_dynamics` (full), `jeod_frames` (full), `jeod_math` (derived states)
+**Core crates:** `astrodyn_dynamics` (full), `astrodyn_frames` (full), `astrodyn_math` (derived states)
 
-**Bevy glue:** `bevy_jeod` root package (`src/`)
+**Bevy glue:** `astrodyn_bevy` (`crates/astrodyn_bevy/`)
 
 **Deliver:**
 - Rotational integration (Lie group technique for quaternion propagation)
@@ -1355,9 +1434,9 @@ pub fn euler_test_cases(jeod_root: &str) -> Vec<EulerTestCase>;
 
 **Goal:** Aerodynamic drag, radiation pressure, gravity gradient torque.
 
-**Core crates:** `jeod_atmosphere`, `jeod_interactions`
+**Core crates:** `astrodyn_atmosphere`, `astrodyn_interactions`
 
-**Bevy glue:** `bevy_jeod` root package (`src/`)
+**Bevy glue:** `astrodyn_bevy` (`crates/astrodyn_bevy/`)
 
 **Deliver:**
 - MET atmosphere model (density/temperature/pressure tables)
@@ -1417,7 +1496,7 @@ parameter spaces, edge cases, and specialized scenarios.
   state edge-case data was reused from Phase 4b)
 - Full `tier3_simulation_*` and `tier3_bevy_*` coverage for each category
   (69/69 simulation/Bevy pairs, 100%)
-- Feature-parity audit: 15/17 `jeod_sim` public functions have a Bevy system
+- Feature-parity audit: 15/17 `astrodyn` public functions have a Bevy system
   counterpart; the 2 by-design exceptions are
   `compute_relative_state`/`compute_lvlh_relative_state` (on-demand utilities,
   not per-entity systems — covered in parity tests) and `integrate_body_coupled`
@@ -1442,7 +1521,7 @@ irreducible numerical differences vs JEOD. No new physics beyond one small
 function port that surfaced during the audit.
 
 **Crates:** Docs (`docs/`), tests (`crates/*/tests/`, `tests/`), and a new
-`jeod_dynamics::init_from_time_periapsis` function matching JEOD's
+`astrodyn_dynamics::init_from_time_periapsis` function matching JEOD's
 `dyn_body_init_orbit.cc:295`.
 
 **Deliver:**
@@ -1455,18 +1534,21 @@ function port that surfaced during the audit.
   possible upstream)
 - Test-suite audit: 41 fixes across 30 files; hardcoded planet constants
   (`mu`, `R_earth`, rotation rate, shadow radius) replaced with
-  `jeod_sim::{EARTH, SUN, MOON}` presets; inline orbit-init math replaced
+  `astrodyn::{EARTH, SUN, MOON}` presets; inline orbit-init math replaced
   with the new `init_from_time_periapsis` port
-- Showcase examples (`apollo.rs`, `earth_moon.rs`, `mars_orbit.rs`) kept
-  under `crates/jeod_runner/examples/` with the `jeod_runner::Simulation`
-  orchestrator they exercise
+- Showcase examples kept with the runner harness they exercise: `apollo.rs`,
+  `batch_propagation.rs`, `leo_drag.rs` under `crates/astrodyn_runner/examples/`;
+  the longer `earth_moon.rs` / `mars_orbit.rs` cross-validation examples
+  under `crates/astrodyn_verif_jeod/examples/`. Bevy mission examples
+  (`kepler_orbit.rs`, `typed_mission.rs`) live under
+  `crates/astrodyn_bevy/examples/`.
 
 **Verify with:**
 - `cargo nextest run --workspace`: all tests pass (including the slow
   `earth_moon` run on main-push CI)
 - `cargo clippy --workspace --tests -- -D warnings`: clean
-- Phase 7 exit-gate issues closed: #6, [#49](https://github.com/simnaut/bevy_jeod/issues/49), [#50](https://github.com/simnaut/bevy_jeod/issues/50), [#60](https://github.com/simnaut/bevy_jeod/issues/60) (#13 already closed);
-  DynManager multi-integrable-object work split into [#114](https://github.com/simnaut/bevy_jeod/issues/114) as follow-up
+- Phase 7 exit-gate issues closed: #6, [#49](https://github.com/simnaut/astrodyn/issues/49), [#50](https://github.com/simnaut/astrodyn/issues/50), [#60](https://github.com/simnaut/astrodyn/issues/60) (#13 already closed);
+  DynManager multi-integrable-object work split into [#114](https://github.com/simnaut/astrodyn/issues/114) as follow-up
 
 ### Phase 8: Type-System Refactor (#101)
 
@@ -1476,8 +1558,8 @@ system. Mission-crate code never sees `DVec3`, `PhantomData`, or
 gets compiler errors in physics language when conventions are violated.
 
 **Context:** The original Phase 1–7 plan closed in April 2026. Phase 8 is the
-type-system refactor (issue [#101](https://github.com/simnaut/bevy_jeod/issues/101)), planned and shipped April 2026 across 12
-sub-issues [#102](https://github.com/simnaut/bevy_jeod/issues/102)–[#113](https://github.com/simnaut/bevy_jeod/issues/113). It is additive to the original plan: physics is unchanged
+type-system refactor (issue [#101](https://github.com/simnaut/astrodyn/issues/101)), planned and shipped April 2026 across 12
+sub-issues [#102](https://github.com/simnaut/astrodyn/issues/102)–[#113](https://github.com/simnaut/astrodyn/issues/113). It is additive to the original plan: physics is unchanged
 (Tier 3 baselines frozen at Phase 0 and held to within `1e-12 · magnitude`
 through every refactor-only phase).
 
@@ -1485,16 +1567,16 @@ through every refactor-only phase).
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ Facade  (bevy_jeod::prelude, jeod_sim::recipes)          │
+│ Facade  (astrodyn_bevy::prelude, astrodyn::recipes)          │
 │   F64Ext: 400.0.km(), 51.6.deg(), 420_000.0.kg()         │
 │   Concrete Component wrappers (no visible generics)      │
 │   Custom #[diagnostic::on_unimplemented] messages        │
 ├──────────────────────────────────────────────────────────┤
-│ Typed jeod_* siblings                                     │
+│ Typed astrodyn_* siblings                                     │
 │   Position<F: Frame>, SecondsSince<S: TimeScale>,        │
 │   Quat<L, T>, NormalizedQuat, FrameTransform<From, To>   │
 ├──────────────────────────────────────────────────────────┤
-│ jeod_quantities (bottom of dep graph)                    │
+│ astrodyn_quantities (bottom of dep graph)                    │
 │   uom re-exports, Qty3<D, F>, phantom frames/scales,     │
 │   NormalizedQuat witness, F64Ext / Vec3Ext / Array3Ext   │
 └──────────────────────────────────────────────────────────┘
@@ -1504,39 +1586,84 @@ through every refactor-only phase).
 
 | Phase | Issue | PR | Scope |
 |------:|------:|----:|-------|
-| 0 | [#102](https://github.com/simnaut/bevy_jeod/issues/102) | [#126](https://github.com/simnaut/bevy_jeod/issues/126) | `jeod_quantities` crate, `F64Ext`, custom diagnostics, `baselines.json` capture |
-| 1 | [#103](https://github.com/simnaut/bevy_jeod/issues/103) | [#130](https://github.com/simnaut/bevy_jeod/issues/130)–[#134](https://github.com/simnaut/bevy_jeod/issues/134) | Migrate leaf crates: `jeod_time`, `jeod_planet`, `jeod_atmosphere`, `jeod_ephemeris`, `jeod_test_data` |
-| 2 | [#104](https://github.com/simnaut/bevy_jeod/issues/104) | [#129](https://github.com/simnaut/bevy_jeod/issues/129), [#135](https://github.com/simnaut/bevy_jeod/issues/135)–[#140](https://github.com/simnaut/bevy_jeod/issues/140) | Migrate `jeod_math` (commitment-point gate) |
-| 3 | [#105](https://github.com/simnaut/bevy_jeod/issues/105) | [#141](https://github.com/simnaut/bevy_jeod/issues/141) | Migrate `jeod_frames` + `jeod_dynamics` typed siblings |
-| 4 | [#106](https://github.com/simnaut/bevy_jeod/issues/106) | [#142](https://github.com/simnaut/bevy_jeod/issues/142) | Migrate `jeod_gravity` + `jeod_interactions` typed siblings |
-| 5 | [#107](https://github.com/simnaut/bevy_jeod/issues/107) | [#143](https://github.com/simnaut/bevy_jeod/issues/143) | Migrate `jeod_sim` public API + typestate `VehicleBuilder` |
-| 6 | [#108](https://github.com/simnaut/bevy_jeod/issues/108) | [#145](https://github.com/simnaut/bevy_jeod/issues/145) | Migrate `jeod_runner` + introduce `jeod_sim::recipes` (`building_blocks`/`scenarios`/`verification`) |
-| 7 | [#109](https://github.com/simnaut/bevy_jeod/issues/109) | [#147](https://github.com/simnaut/bevy_jeod/issues/147) | Tier 3 wave A: VerificationCase one-liners + ExtrasComparator dispatch |
-| 8 | [#110](https://github.com/simnaut/bevy_jeod/issues/110) | [#146](https://github.com/simnaut/bevy_jeod/issues/146) | Tier 3 wave B: archetype-B classification + `recipes::helpers/` infrastructure |
-| 9 | [#111](https://github.com/simnaut/bevy_jeod/issues/111) | [#148](https://github.com/simnaut/bevy_jeod/issues/148) | Migrate root package + Bevy integration: typed Components + 5/20 systems |
-| 10 | [#112](https://github.com/simnaut/bevy_jeod/issues/112) | [#149](https://github.com/simnaut/bevy_jeod/issues/149) | Purge deprecated APIs + complete typed-sibling coverage + retire `sim_test_helpers` |
-| 11 | [#113](https://github.com/simnaut/bevy_jeod/issues/113) | (this PR) | Documentation, CI polish, compile-time budget enforcement |
+| 0 | [#102](https://github.com/simnaut/astrodyn/issues/102) | [#126](https://github.com/simnaut/astrodyn/issues/126) | `astrodyn_quantities` crate, `F64Ext`, custom diagnostics, `baselines.json` capture |
+| 1 | [#103](https://github.com/simnaut/astrodyn/issues/103) | [#130](https://github.com/simnaut/astrodyn/issues/130)–[#134](https://github.com/simnaut/astrodyn/issues/134) | Migrate leaf crates: `astrodyn_time`, `astrodyn_planet`, `astrodyn_atmosphere`, `astrodyn_ephemeris`, `jeod_test_data` |
+| 2 | [#104](https://github.com/simnaut/astrodyn/issues/104) | [#129](https://github.com/simnaut/astrodyn/issues/129), [#135](https://github.com/simnaut/astrodyn/issues/135)–[#140](https://github.com/simnaut/astrodyn/issues/140) | Migrate `astrodyn_math` (commitment-point gate) |
+| 3 | [#105](https://github.com/simnaut/astrodyn/issues/105) | [#141](https://github.com/simnaut/astrodyn/issues/141) | Migrate `astrodyn_frames` + `astrodyn_dynamics` typed siblings |
+| 4 | [#106](https://github.com/simnaut/astrodyn/issues/106) | [#142](https://github.com/simnaut/astrodyn/issues/142) | Migrate `astrodyn_gravity` + `astrodyn_interactions` typed siblings |
+| 5 | [#107](https://github.com/simnaut/astrodyn/issues/107) | [#143](https://github.com/simnaut/astrodyn/issues/143) | Migrate `astrodyn` public API + typestate `VehicleBuilder` |
+| 6 | [#108](https://github.com/simnaut/astrodyn/issues/108) | [#145](https://github.com/simnaut/astrodyn/issues/145) | Migrate `astrodyn_runner` + introduce `astrodyn::recipes` (`building_blocks`/`scenarios`/`verification`) |
+| 7 | [#109](https://github.com/simnaut/astrodyn/issues/109) | [#147](https://github.com/simnaut/astrodyn/issues/147) | Tier 3 wave A: VerificationCase one-liners + ExtrasComparator dispatch |
+| 8 | [#110](https://github.com/simnaut/astrodyn/issues/110) | [#146](https://github.com/simnaut/astrodyn/issues/146) | Tier 3 wave B: archetype-B classification + `recipes::helpers/` infrastructure |
+| 9 | [#111](https://github.com/simnaut/astrodyn/issues/111) | [#148](https://github.com/simnaut/astrodyn/issues/148) | Migrate root package + Bevy integration: typed Components + 5/20 systems |
+| 10 | [#112](https://github.com/simnaut/astrodyn/issues/112) | [#149](https://github.com/simnaut/astrodyn/issues/149) | Purge deprecated APIs + complete typed-sibling coverage + retire `sim_test_helpers` |
+| 11 | [#113](https://github.com/simnaut/astrodyn/issues/113) | (this PR) | Documentation, CI polish, compile-time budget enforcement |
 
 **Acceptance:** mission code reads like physics — `let altitude = 400.0.km()` —
 and the compiler rejects frame mismatches, scalar-vs-vector quaternion confusion,
 and unit-dimensional errors at compile time. See [Type-System](./Type-System) for the
-contributor primer and `examples/typed_mission.rs` for the canonical worked
-example.
+contributor primer and `crates/astrodyn_bevy/examples/typed_mission.rs` for the
+canonical worked example.
+
+### Post-Phase-8 ongoing work
+
+The original Phase 1–7 plan and Phase 8 type-system refactor closed in April 2026.
+Subsequent work is tracked as individual GitHub issues rather than as numbered
+phases. Notable workstreams that have landed since:
+
+- **Workspace rebrand** ([#387](https://github.com/simnaut/astrodyn/issues/387),
+  [#392](https://github.com/simnaut/astrodyn/issues/392)) — the `bevy_jeod` →
+  `astrodyn` / `astrodyn_*` rename plus `JeodPlugin` / `JeodSet` →
+  `AstrodynPlugin` / `AstrodynSet`. Fixtures and parsers were redistributed
+  (the standalone `jeod_test_data` crate retired in favor of
+  `astrodyn_verif_jeod`).
+- **Schedule simplification** ([#362](https://github.com/simnaut/astrodyn/issues/362))
+  — JEOD's 9 init/update steps collapsed to 7 `AstrodynSet` variants; multi-stage
+  integrators run as an inner loop inside `AstrodynSet::Integration`.
+- **Frame-tree ECS-native shape** ([#268](https://github.com/simnaut/astrodyn/issues/268),
+  PRs #260 / #263 / #280) — the arena-shaped `FrameTreeR` Resource and
+  `*FrameIdC` components were replaced by ECS frame entities (`FrameEntityC`,
+  `PfixFrameEntityC`, `RootFrameEntityR`) with state on
+  `FrameTransC`/`FrameRotC`/`FrameAngVelC`. Cross-frame queries go through the
+  `RelativeFrameState` / `FrameOrigin` `SystemParam`s. See
+  [Frame-Tree-ECS-Native](./Frame-Tree-ECS-Native).
+- **Articulated bodies** (frame-attached integration #198 / #206; cross-integ-frame
+  attach #299/#312/#314/#319/#350; mass-tree dual-write #308; per-body kernels
+  #358/#363; vehicle phantoms on `FlatPlate`/`AttachEvent`/`LvlhRelativeState`
+  #332).
+- **Single-API-surface scoping** ([#360](https://github.com/simnaut/astrodyn/issues/360))
+  — clarified that the production-path single-API rule applies to
+  `astrodyn_bevy` and downstream mission crates only; `astrodyn_runner` is
+  exempt because it owns its own state container.
+- **Bevy parity infrastructure** ([#389](https://github.com/simnaut/astrodyn/issues/389),
+  [#395](https://github.com/simnaut/astrodyn/issues/395)) —
+  `VerificationCaseParityExt::run_and_assert_parity` +
+  `SimulationBuilderBevyExt::populate_app` drive both `astrodyn_runner` and a
+  Bevy `App` from one `VerificationCase`; `parity_coverage.rs` enforces
+  `tier3_topics ⊂ bevy_parity_topics ∪ KNOWN_PARITY_GAPS`.
+- **Typed gateway** ([#388](https://github.com/simnaut/astrodyn/issues/388)) —
+  drove typed-quantity bypass constructors out of the `astrodyn` gateway so
+  every mission-facing builder path is uniformly typed.
+- **NESC verification** ([#399](https://github.com/simnaut/astrodyn/issues/399),
+  [#400](https://github.com/simnaut/astrodyn/issues/400)), **single-dependency
+  audit** ([#390](https://github.com/simnaut/astrodyn/issues/390)), and
+  **crates.io publication prep** ([#401](https://github.com/simnaut/astrodyn/issues/401))
+  are in flight at time of writing.
 
 **Deferred items (tracked separately):**
 
 | Topic | Tracker |
 |-------|--------:|
-| Session types for integrator stage ordering (design spike) | [#150](https://github.com/simnaut/bevy_jeod/issues/150) |
-| Capability tokens vs Bevy SystemSets (design spike) | [#151](https://github.com/simnaut/bevy_jeod/issues/151) |
-| Branded `Simulation<'sim>` lifetimes (design spike) | [#152](https://github.com/simnaut/bevy_jeod/issues/152) |
-| Docker CSV regeneration pipeline modernization | [#153](https://github.com/simnaut/bevy_jeod/issues/153) |
-| Bevy `Reflect` impls for `uom`-backed types | [#154](https://github.com/simnaut/bevy_jeod/issues/154) |
-| Type-erase `FrameTransform`-shaped Bevy Components | [#155](https://github.com/simnaut/bevy_jeod/issues/155) |
-| `pre_step` hook on `VerificationCaseExt` | [#156](https://github.com/simnaut/bevy_jeod/issues/156) |
-| `EvaluationCase` recipe shape for non-propagating tests | [#157](https://github.com/simnaut/bevy_jeod/issues/157) |
+| Session types for integrator stage ordering (design spike) | [#150](https://github.com/simnaut/astrodyn/issues/150) |
+| Capability tokens vs Bevy SystemSets (design spike) | [#151](https://github.com/simnaut/astrodyn/issues/151) |
+| Branded `Simulation<'sim>` lifetimes (design spike) | [#152](https://github.com/simnaut/astrodyn/issues/152) |
+| Docker CSV regeneration pipeline modernization | [#153](https://github.com/simnaut/astrodyn/issues/153) |
+| Bevy `Reflect` impls for `uom`-backed types | [#154](https://github.com/simnaut/astrodyn/issues/154) |
+| Type-erase `FrameTransform`-shaped Bevy Components | [#155](https://github.com/simnaut/astrodyn/issues/155) |
+| `pre_step` hook on `VerificationCaseExt` | [#156](https://github.com/simnaut/astrodyn/issues/156) |
+| `EvaluationCase` recipe shape for non-propagating tests | [#157](https://github.com/simnaut/astrodyn/issues/157) |
 | Const-generic dimensional analysis | obviated by `uom` adoption (Phase 0) |
-| Spherical harmonics evaluation performance | tracked under [#65](https://github.com/simnaut/bevy_jeod/issues/65) |
+| Spherical harmonics evaluation performance | tracked under [#65](https://github.com/simnaut/astrodyn/issues/65) |
 
 ---
 
@@ -1544,17 +1671,17 @@ example.
 
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
-| **ECS portability** | Three-layer split: `jeod_*` (pure physics) + `jeod_sim` (orchestration) + `bevy_jeod` root package (thin Bevy glue) | Physics algorithms in `jeod_*` are reusable anywhere. Pipeline orchestration in `jeod_sim` codifies stage ordering, gravity accumulation, force collection, and integration routing without ECS dependency. The `bevy_jeod` root package's systems delegate to `jeod_sim` per-body functions. A non-Bevy ECS writes its own thin glue calling the same `jeod_sim` functions, guaranteed bit-identical by Tier 3 Bevy-vs-Simulation tests. |
+| **ECS portability** | Three-layer split: `astrodyn_*` (pure physics) + `astrodyn` (orchestration, workspace root) + `astrodyn_bevy` (thin Bevy glue) | Physics algorithms in `astrodyn_*` are reusable anywhere. Pipeline orchestration in `astrodyn` codifies stage ordering, gravity accumulation, force collection, and integration routing without ECS dependency. `astrodyn_bevy`'s systems delegate to `astrodyn` per-body functions. A non-Bevy ECS writes its own thin glue calling the same `astrodyn` functions, guaranteed bit-identical by `bevy_parity_*` tests. The parallel non-Bevy consumer `astrodyn_runner` (test harness) is allowed to depend directly on physics crates because it owns its own state container. |
 | **Floating-point precision** | `f64` everywhere via custom components (not Bevy's `Transform`) | Orbital mechanics requires ~15 significant digits. `f32` loses km-scale accuracy at Earth-orbit distances. |
-| **Math library** | `glam` with f64 features (`DVec3`, `DQuat`, `DMat3`) + `nalgebra` for NxN matrices | `glam` provides f64 types with no Bevy dependency (it's a standalone crate). `nalgebra` is better for variable-size matrices needed by spherical harmonics coefficient arrays. Both work in `jeod_*` crates. |
-| **Reference frame tree** | `jeod_frames` provides an arena-based tree; `bevy_jeod` maps it to Bevy's `Parent`/`Children` | Core tree is portable. Bevy layer adds ECS hierarchy for efficient queries. Other ECS layers can use their own hierarchy mechanism. |
+| **Math library** | `glam` with f64 features (`DVec3`, `DQuat`, `DMat3`) + `nalgebra` for NxN matrices | `glam` provides f64 types with no Bevy dependency (it's a standalone crate). `nalgebra` is better for variable-size matrices needed by spherical harmonics coefficient arrays. Both work in `astrodyn_*` crates. |
+| **Reference frame tree** | `astrodyn_frames` provides an arena-based tree; `astrodyn` maps it to Bevy's `Parent`/`Children` | Core tree is portable. Bevy layer adds ECS hierarchy for efficient queries. Other ECS layers can use their own hierarchy mechanism. |
 | **Integration loop** | Custom inner loop within `FixedUpdate` with stage-tracking resource | Multi-stage integrators (RK4 = 4 stages) need multiple force evaluations per timestep. An inner loop keeps this self-contained. |
-| **Gravity coefficient data** | Binary asset files loaded at runtime via Bevy's `AssetServer` (or direct file I/O in non-Bevy contexts) | Keeps multi-MB coefficient arrays out of the compiled binary. Enables runtime model swapping (e.g., switch from GGM05C to GEMT1). `jeod_gravity` provides a `load_from_file()` function independent of Bevy's asset system. |
-| **Ephemeris data** | Standard JPL DE421 binary files | Well-documented format. Existing parsers available. Same files JEOD uses. `jeod_ephemeris` reads them directly; `bevy_jeod` wraps via `AssetServer`. |
-| **Plugin granularity** | Separate `jeod_*` core crates per domain + one unified `bevy_jeod` glue package | Core crates are fine-grained for modularity and parallel compilation. Bevy glue is unified in a single `JeodPlugin` — selective behavior comes from which components are spawned, not plugin selection. Non-Bevy users depend only on `jeod_*` / `jeod_sim` crates. |
+| **Gravity coefficient data** | Binary asset files loaded at runtime via Bevy's `AssetServer` (or direct file I/O in non-Bevy contexts) | Keeps multi-MB coefficient arrays out of the compiled binary. Enables runtime model swapping (e.g., switch from GGM05C to GEMT1). `astrodyn_gravity` provides a `load_from_file()` function independent of Bevy's asset system. |
+| **Ephemeris data** | Standard JPL DE421 binary files | Well-documented format. Existing parsers available. Same files JEOD uses. `astrodyn_ephemeris` reads them directly; `astrodyn` wraps via `AssetServer`. |
+| **Plugin granularity** | Separate `astrodyn_*` core crates per domain + one unified `astrodyn_bevy` glue crate | Core crates are fine-grained for modularity and parallel compilation. Bevy glue is unified in a single `AstrodynPlugin` — selective behavior comes from which components are spawned, not plugin selection. Non-Bevy users depend only on `astrodyn_*` / `astrodyn` crates. |
 | **Quaternion convention** | JEOD's left-quaternion, scalar-first `[q0, q1, q2, q3]` | Must match JEOD exactly for verification. Document any conversions needed at the `glam` boundary (`glam` uses `[x, y, z, w]` ordering). |
 | **Testing approach** | `#[cfg(test)]` unit tests + integration test binaries + `criterion` benchmarks | Core physics tested as pure functions (no Bevy `App` needed). Bevy integration tested separately. Matches JEOD's tiered verification. |
-| **JEOD data access** | Read from `../jeod` at test time via `jeod_test_data` crate; `JEOD_PATH` env var override | Avoids duplicating or modifying JEOD files. Tests skip gracefully if JEOD checkout is absent. |
+| **JEOD data access** | Verbatim NASA JEOD source mirror committed under `crates/astrodyn_verif_jeod/test_data/jeod_inputs/`; parsers in `astrodyn_verif_jeod`; `$JEOD_HOME` env var only required for fixture regeneration | All three test tiers run on a fresh clone with no `$JEOD_HOME` set. Tests assert on missing data rather than skipping. |
 
 ---
 
@@ -1570,5 +1697,5 @@ example.
 | **Mass tree / attachment complexity** | Rigid body attachment/detachment is intricate and error-prone | Implement incrementally: single body first (Phase 1-2), then parent-child attachment (Phase 3), then multi-level trees (Phase 5). Test each level before proceeding. |
 | **Scope creep** | JEOD has 714 source files; reimplementing everything is years of work | Strict phasing. Each phase is independently useful and verifiable. Phase 1 alone enables two-body mission analysis. Resist adding features ahead of schedule. |
 | **`glam` vs `nalgebra` friction** | Two math libraries with different conventions, conversion overhead | Standardize on `glam` for 3-vectors and quaternions (hot path). Use `nalgebra` only for NxN matrices in gravity coefficients and similar. Define clear boundary types. |
-| **Glue layer overhead** | Extra indirection between ECS and physics | The `bevy_jeod` root package is intentionally thin (~200-400 lines across `components.rs`, `systems.rs`, `sets.rs`, `validation.rs`): component derives, system functions that delegate to `jeod_sim`, and plugin registration. The physics code only exists once. The overhead pays for itself in testability and portability. |
-| **Bevy breaking changes** | Bevy's rapid release cycle breaks the glue layer | Only the `bevy_jeod` root package needs updating. Physics code in `jeod_*` is untouched. Pin Bevy version in workspace; upgrade the glue package when a new Bevy release lands. |
+| **Glue layer overhead** | Extra indirection between ECS and physics | `astrodyn_bevy` is intentionally a thin glue crate (component derives, systems that delegate to `astrodyn`, plugin registration). The physics code only exists once. The overhead pays for itself in testability and portability. |
+| **Bevy breaking changes** | Bevy's rapid release cycle breaks the glue layer | Only `astrodyn_bevy` needs updating. Physics code in `astrodyn_*` and orchestration in `astrodyn` are untouched. Pin Bevy version in workspace; upgrade the glue crate when a new Bevy release lands. |

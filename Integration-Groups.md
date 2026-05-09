@@ -1,12 +1,12 @@
 # Integration Groups
 
-How `bevy_jeod` maps JEOD's `JeodIntegrationGroup` concept onto Bevy's
+How `astrodyn` maps JEOD's `JeodIntegrationGroup` concept onto Bevy's
 schedule mechanics. Closes the documentation gap raised in
 [Audit-Findings B2.3 / UTL.10](./Audit-Findings#b23-utl10-per-integrator-group-time-step-coordination-is-implicit)
-and tracked as issue [#210](https://github.com/simnaut/bevy_jeod/issues/210).
+and tracked as issue [#210](https://github.com/simnaut/astrodyn/issues/210).
 
 This page is the strategic explainer. The code-level surface lives in
-the [`bevy_jeod::sets` module rustdoc](https://docs.rs/bevy_jeod/latest/bevy_jeod/sets/index.html);
+the [`astrodyn_bevy::sets` module rustdoc](https://docs.rs/astrodyn_bevy/latest/astrodyn_bevy/sets/index.html);
 treat that as the source of truth for the API.
 
 ## What JEOD does
@@ -26,14 +26,14 @@ orchestrates them; in practice every shipped JEOD scenario uses a single
 group.
 
 The relevant invariants are catalogued in
-[`docs/JEOD_invariants.md`](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_invariants.md):
+[`docs/JEOD_invariants.md`](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md):
 `IN.32` (the per-step `IntegrableObject` protocol), `IG.31`–`IG.33`
 (integration-group invariants — note `IG.33`'s "no runtime
 integration-group membership" entry, which is exactly the Bevy
 divergence captured below), and `DM.04` (system-set ordering mirrors
 JEOD's init/update pipeline).
 
-## What `bevy_jeod` does
+## What `astrodyn` does
 
 The Bevy `FixedUpdate` schedule **is** the integration group. There is
 no runtime "group" object, no membership registry, no `cycle_dyndt`
@@ -42,7 +42,7 @@ field on a group struct. Instead:
 - One `FixedUpdate` tick = one group advance at the schedule's fixed
   `dt`. Every entity matched by an integrating system's query
   participates by construction.
-- The seven [`JeodSet`](https://docs.rs/bevy_jeod/latest/bevy_jeod/sets/enum.JeodSet.html)
+- The seven [`AstrodynSet`](https://docs.rs/astrodyn_bevy/latest/astrodyn_bevy/sets/enum.AstrodynSet.html)
   stages run once per tick, in declaration order
   (`TimeUpdate → EphemerisUpdate → Environment → Interaction →
   ForceCollection → Integration → DerivedState`), mirroring JEOD's
@@ -60,7 +60,7 @@ the schedule.
 
 A common point of confusion: a 4-stage RK4 does **not** run as four
 `FixedUpdate` passes. The multi-stage loop is internal to
-[`JeodSet::Integration`](https://docs.rs/bevy_jeod/latest/bevy_jeod/sets/enum.JeodSet.html#variant.Integration)
+[`AstrodynSet::Integration`](https://docs.rs/astrodyn_bevy/latest/astrodyn_bevy/sets/enum.AstrodynSet.html#variant.Integration)
 — the integration system steps through all four sub-stages for the same
 outer tick before returning. Force/derivative re-evaluation between
 stages happens *inside* that one system's body.
@@ -98,15 +98,15 @@ register on.
 ## Cross-references
 
 - Code-level rustdoc:
-  [`bevy_jeod::sets`](https://docs.rs/bevy_jeod/latest/bevy_jeod/sets/index.html) —
+  [`astrodyn_bevy::sets`](https://docs.rs/astrodyn_bevy/latest/astrodyn_bevy/sets/index.html) —
   module-level "Schedule as integration group" section, plus
-  [`JeodPlugin`](https://docs.rs/bevy_jeod/latest/bevy_jeod/struct.JeodPlugin.html)
+  [`AstrodynPlugin`](https://docs.rs/astrodyn_bevy/latest/astrodyn_bevy/struct.AstrodynPlugin.html)
   rustdoc for the user-facing entry point.
 - JEOD source:
   `models/utils/integration/include/jeod_integration_group.hh`,
   `models/dynamics/dyn_manager/include/dynamics_integration_group.hh`.
 - Invariants:
-  [`docs/JEOD_invariants.md`](https://github.com/simnaut/bevy_jeod/blob/main/docs/JEOD_invariants.md)
+  [`docs/JEOD_invariants.md`](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md)
   rows `IN.32`, `IG.31`–`IG.33`, `DM.04`.
 - Strategy context: [Strategy §4 System Pipeline](./Strategy#4-system-pipeline)
   — schedule ordering and multi-stage integration mechanics.

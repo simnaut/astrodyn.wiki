@@ -1,11 +1,17 @@
 # Variable Server
 
-`bevy_var_server` is a sim-agnostic, Bevy-native equivalent of NASA
-Trick's variable server: a remote interface that lets external tools
-list, read, write, and subscribe to runtime simulation state, with
-sim-time-stamped frames at a per-client cadence. This page is the
-design contract for the crate before any code lands. See also the
-[Strategy](Strategy) and [Type-System](Type-System) wiki pages for
+> **Status: design-only, not implemented (as of May 2026).** No
+> `bevy_var_server` crate exists in the workspace and no tracking issue
+> is open. This page is preserved as an aspirational design contract;
+> it is the spec a future implementation should hold itself to, not a
+> description of shipped code.
+
+`bevy_var_server` is the proposed sim-agnostic, Bevy-native equivalent
+of NASA Trick's variable server: a remote interface that would let
+external tools list, read, write, and subscribe to runtime simulation
+state, with sim-time-stamped frames at a per-client cadence. This page
+is the design contract for the crate before any code lands. See also
+the [Strategy](Strategy) and [Type-System](Type-System) wiki pages for
 project-wide architecture context.
 
 ## 1. Overview & motivation
@@ -515,7 +521,7 @@ curl -s http://127.0.0.1:7000/jsonrpc -d '{
 JEOD ships a thin adapter:
 
 ```rust
-use bevy_jeod::prelude::*;
+use astrodyn_bevy::prelude::*;
 use bevy_jeod_var_server::register_jeod_with_var_server;
 
 let vehicle = /* spawn via VehicleBuilder, see typed_mission.rs */;

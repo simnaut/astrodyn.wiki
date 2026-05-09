@@ -1,25 +1,54 @@
 # Frame Tree ECS-Native Shape — Design (issue #268)
 
+> **Status (May 2026): the migration described in Section 13 is complete.**
+> PRs 1–4 of the migration sequencing landed, removing `FrameTreeR`, the
+> five `*FrameIdC` components, and the two `sync_*_to_frame_system`
+> arena-mirror systems. Frames are Bevy entities; cross-frame state goes
+> through the `RelativeFrameState` / `FrameOrigin` `SystemParam`s; the
+> shared `astrodyn::FrameStorage` trait factors the read-only graph
+> walks for both the Bevy adapter and `astrodyn_runner`'s arena. PR 5
+> (the `Frame<P>` typed-state work in #263) landed via the typed
+> `TranslationalStateC<P: Planet>` end-to-end migration in
+> [#263](https://github.com/simnaut/astrodyn/issues/263). The articulated-
+> bodies extension (Section 15) has also progressed substantially: the
+> mass-tree ECS migration with `MassChildOf` + `composite_mass_system`
+> shipped via [#308](https://github.com/simnaut/astrodyn/issues/308);
+> frame-attached integration via
+> [#198](https://github.com/simnaut/astrodyn/issues/198) /
+> [#206](https://github.com/simnaut/astrodyn/issues/206); cross-integ-frame
+> attach via #299/#312/#314/#319/#350; per-body kernels via #358/#363;
+> staging-system simplification via [#357](https://github.com/simnaut/astrodyn/issues/357)
+> and the runner-side cross-integ-frame attach via
+> [#381](https://github.com/simnaut/astrodyn/issues/381).
+>
+> This page is preserved as the **historical design document**. Section
+> headings and the "Before / After" examples remain useful for
+> contributors trying to understand why the codebase looks the way it
+> does, and Section 14 / 15 still capture the open articulated-bodies
+> work that hadn't landed at design time. Workstreams that now ship
+> follow the design described here.
+
 ## 1. Context & scope
 
-PR #260 closed [#71](https://github.com/simnaut/bevy_jeod/issues/71)
-by lifting `jeod_runner`'s arena-based `FrameTree` into Bevy as a
+PR #260 closed [#71](https://github.com/simnaut/astrodyn/issues/71)
+by lifting `astrodyn_runner`'s arena-based `FrameTree` into Bevy as a
 `Resource` (`FrameTreeR`) plus five per-body `*FrameIdC` components
 that map ECS entities to arena `FrameId`s, with two
 `sync_*_to_frame_system` systems copying ECS state into the arena
-each tick.
+each tick. **(Historical state at the time this design was written;
+all of this has since been removed — see status banner above.)**
 
-The shape works but walks past CLAUDE.md's guidance:
+The shape worked but walked past CLAUDE.md's guidance:
 
 > RefFrame tree → entities with Parent/Children hierarchy
 
-This doc is the design for the long-term ECS-native replacement.
+This doc captured the design for the long-term ECS-native replacement.
 It is not the migration; it is the target shape, the migration
 sequencing, and the tie-in to the typed-state work tracked in
-[#263](https://github.com/simnaut/bevy_jeod/issues/263).
+[#263](https://github.com/simnaut/astrodyn/issues/263).
 
 A working **prototype branch** —
-[`study/268-frame-tree-ecs-native`](https://github.com/simnaut/bevy_jeod/tree/study/268-frame-tree-ecs-native)
+[`study/268-frame-tree-ecs-native`](https://github.com/simnaut/astrodyn/tree/study/268-frame-tree-ecs-native)
 — validates the shape end-to-end:
 - 4 prototype tests assert bit-identity between
   `FrameTreeR.compute_relative_state` (arena) and the new
@@ -57,7 +86,7 @@ Concretely:
   `Entity` handles and never sees a `FrameId`, the arena, or any
   trait method.
 - **`FrameTreeR` and the five `*FrameIdC` components disappear
-  from the user-facing surface.** `jeod_runner` keeps its arena
+  from the user-facing surface.** `astrodyn_runner` keeps its arena
   (it has no `World`); the Bevy adapter does not mirror it.
 
 The acid test for any proposed shape: **does mission code asking
@@ -70,19 +99,19 @@ former concretely (Sketch 1 below).
 
 ### Three-layer rule (CLAUDE.md, verbatim)
 
-> All physics lives in **`jeod_*`** crates (pure Rust, zero Bevy
-> dependency). Orchestration lives in **`jeod_sim`** (composes
-> `jeod_*` functions into pipeline stages, re-exports all types;
-> zero Bevy dependency). Bevy wiring lives in the **`bevy_jeod`**
+> All physics lives in **`astrodyn_*`** crates (pure Rust, zero Bevy
+> dependency). Orchestration lives in **`astrodyn`** (composes
+> `astrodyn_*` functions into pipeline stages, re-exports all types;
+> zero Bevy dependency). Bevy wiring lives in the **`astrodyn`**
 > root package (`src/` — thin glue: component derives, systems
-> that delegate to `jeod_sim` functions, plugin registration).
+> that delegate to `astrodyn` functions, plugin registration).
 >
-> The root package depends **only** on `jeod_sim` + `bevy` —
-> never on `jeod_*` crates directly.
+> The root package depends **only** on `astrodyn` + `bevy` —
+> never on `astrodyn_*` crates directly.
 
 Implication: any frame-tree work must keep the arena (used by
-`jeod_runner`) functioning unchanged, and put new ECS-side state
-in `bevy_jeod` only.
+`astrodyn_runner`) functioning unchanged, and put new ECS-side state
+in `astrodyn` only.
 
 ### RF.10 (`docs/JEOD_invariants.md`, verbatim)
 
@@ -124,25 +153,25 @@ parity tests demonstrate this is achievable.
 
 ```
                 ┌──────────────────────────────────────────────────┐
-                │             jeod_frames::FrameTree               │
+                │             astrodyn_frames::FrameTree               │
                 │   Vec<FrameNode { name, kind, RefFrameState }>   │
                 │   Vec<Option<FrameId>>  (parent links)           │
                 │   Vec<Vec<FrameId>>     (children lists)         │
                 │   FrameId = usize                                │
                 └──────────┬─────────────────────────────┬─────────┘
                            │                             │
-              jeod_sim::frame_orchestration              │
+              astrodyn::frame_orchestration              │
               ─ sync_pfix_rotation                       │
               ─ frame_origin / frame_origin_typed        │
               ─ compute_relative_state_typed             │
               ─ evaluate_and_apply_frame_switch          │
                            │                             │
-              jeod_sim::source_state                     │
+              astrodyn::source_state                     │
               ─ source_position / set_source_position    │
               ─ source_pfix_rotation / set_source_state  │
                            │                             │
                   ┌────────┴───────┐         ┌───────────┴───────────┐
-                  │  jeod_runner   │         │      bevy_jeod        │
+                  │  astrodyn_runner   │         │      astrodyn        │
                   │ Simulation     │         │ FrameTreeR (Resource) │
                   │ owns FrameTree │         │ wraps FrameTree       │
                   └────────────────┘         │                       │
@@ -200,7 +229,7 @@ Decision rationale:
 - **Marker components** (Q4): standard Bevy idiom, lets queries
   key off `With<PlanetFixedFrameMarker>` instead of carrying a
   runtime kind enum. The marker suffix avoids colliding with
-  `jeod_sim`'s phantom-frame types (`BodyFrame`, `PlanetFixed`,
+  `astrodyn`'s phantom-frame types (`BodyFrame`, `PlanetFixed`,
   `IntegrationFrame`).
 
 ## 6. Mission-code surface — SystemParam catalog (load-bearing)
@@ -214,7 +243,7 @@ Replaces `FrameTreeR.compute_relative_state(from_id, to_id)` and
 `frame_origin(tree, root, frame_id)`. Walks the ECS hierarchy via
 `Query<&ChildOf>` plus `Query<(&FrameTransC, &FrameRotC,
 &FrameAngVelC)>`, composes states using the pure-state math
-re-exported from `jeod_frames` via `jeod_sim`.
+re-exported from `astrodyn_frames` via `astrodyn`.
 
 ```rust
 pub struct RelativeFrameState<'w, 's> {
@@ -262,7 +291,7 @@ fn read_via_systemparam(
 The "After" never names a `FrameId`, never holds
 `Res<FrameTreeR>`, never reaches into arena indices. It reads
 like any other Bevy SystemParam call. The prototype test
-[`relative_frame_state_matches_arena`](https://github.com/simnaut/bevy_jeod/blob/study/268-frame-tree-ecs-native/tests/prototype_relative_frame_state.rs)
+[`relative_frame_state_matches_arena`](https://github.com/simnaut/astrodyn/blob/study/268-frame-tree-ecs-native/tests/prototype_relative_frame_state.rs)
 asserts the two paths are bit-identical.
 
 ### `FrameOrigin<'w, 's>` (planned)
@@ -279,7 +308,7 @@ return value's frame phantom explicit.
 
 The existing `SourceMutator` (`src/source_mutator.rs`) wraps
 `set_source_position` and `set_source_state`. Phase A surfaced
-`jeod_sim::source_state` as the *second* arena consumer beyond
+`astrodyn::source_state` as the *second* arena consumer beyond
 `frame_orchestration` (5 functions: `source_position`,
 `source_pfix_rotation`, `set_source_position`, `set_source_state`,
 `source_frame_id`). The migration extends `SourceMutator` to
@@ -301,7 +330,7 @@ need a stable mission-facing surface.
 
 The factoring split has three layers:
 
-1. **Pure state math** stays in `jeod_frames` unchanged
+1. **Pure state math** stays in `astrodyn_frames` unchanged
    (`RefFrameState::incr_left`, `incr_right`, `negate`, plus the
    underlying `RefFrameTrans` / `RefFrameRot` ops). Pure functions
    on `RefFrameState` pairs with no tree storage involved. Both
@@ -309,11 +338,11 @@ The factoring split has three layers:
 2. **Tree-walking algorithms** (`compose_to_ancestor`,
    `common_ancestor`, `compute_relative_state`) are **factored over
    a thin internal `FrameStorage` trait** in
-   `jeod_frames::frame_storage`, generic over the storage's `Id`
+   `astrodyn_frames::frame_storage`, generic over the storage's `Id`
    type. One implementation; each backend implements the trait:
-   - `jeod_runner`'s arena: `impl FrameStorage for FrameTree {
+   - `astrodyn_runner`'s arena: `impl FrameStorage for FrameTree {
      type Id = FrameId; … }` (unchanged signatures elsewhere).
-   - `bevy_jeod`'s `RelativeFrameState` `SystemParam`:
+   - `astrodyn`'s `RelativeFrameState` `SystemParam`:
      `impl FrameStorage for RelativeFrameState<'_, '_> { type Id =
      Entity; … }`. Internally walks `Query<&ChildOf>` + the new
      state-component queries; from the trait's perspective, "give
@@ -328,19 +357,19 @@ The factoring split has three layers:
 
 The prototype first reimplemented `compose_to_ancestor` /
 `common_ancestor` / `compute_relative_state` natively in
-`bevy_jeod`'s SystemParam (~80 lines). A follow-on experiment
+`astrodyn`'s SystemParam (~80 lines). A follow-on experiment
 (commit
-[`2b0a8ab`](https://github.com/simnaut/bevy_jeod/commit/2b0a8ab))
+[`2b0a8ab`](https://github.com/simnaut/astrodyn/commit/2b0a8ab))
 factored those three algorithms behind `FrameStorage` and verified
 the outcome:
 
-- `bevy_jeod/src/frame_param.rs`: `RelativeFrameState::relative_state`
+- `astrodyn_bevy/src/frame_param.rs`: `RelativeFrameState::relative_state`
   collapses to a one-line delegation
-  (`jeod_sim::frame_compute_relative_state_via_storage(self, from, to)`);
+  (`astrodyn::frame_compute_relative_state_via_storage(self, from, to)`);
   the ~80 lines of inline tree-walking helpers (`compose_to_ancestor`,
   `common_ancestor`, `parent_of`, `state_of`, `depth`) become
   ~25 lines of `impl FrameStorage` trait methods.
-- `jeod_frames/src/frame_storage.rs`: ~140 lines hosting the trait,
+- `astrodyn_frames/src/frame_storage.rs`: ~140 lines hosting the trait,
   the three algorithms, and the arena impl (with two unit tests
   asserting bit-identity vs. `FrameTree`'s inherent methods).
 - All 4 prototype parity tests stay green: the SystemParam reading
@@ -373,12 +402,12 @@ not depend on Bevy. Both consumers share the pure-state math
 the three-layer rule and keeps each consumer's user-facing API
 surface idiomatic to its own world.
 
-## 8. `jeod_runner` strategy
+## 8. `astrodyn_runner` strategy
 
-**Decision: `jeod_runner` keeps its arena unchanged.**
+**Decision: `astrodyn_runner` keeps its arena unchanged.**
 
 - The `Simulation` struct in
-  `crates/jeod_runner/src/simulation/mod.rs` is a monolithic owner
+  `crates/astrodyn_runner/src/simulation/mod.rs` is a monolithic owner
   (`frame_tree: FrameTree`, `bodies: Vec<SimBody>`, etc.). Moving
   it onto a Bevy `World` would be a runner rewrite, not a frame-
   tree migration.
@@ -392,18 +421,19 @@ surface idiomatic to its own world.
   `source_state::set_source_position`, etc.) keep their arena-
   shaped signatures. Bevy reimplements equivalent logic over
   ECS hierarchy + queries, sharing only the pure-state math
-  (Section 7). No changes to `jeod_runner` are required by this
+  (Section 7). No changes to `astrodyn_runner` are required by this
   design.
 
-This means the migration is entirely contained in `bevy_jeod`
-plus (optionally, late) some tagging cleanup in `jeod_sim` to
+This means the migration is entirely contained in `astrodyn`
+plus (optionally, late) some tagging cleanup in `astrodyn` to
 clarify which helpers stay arena-shaped vs which are absorbed
 into per-consumer native code.
 
 ## 9. System consolidation
 
-The current `bevy_jeod` schedule includes registration systems,
-sync systems, and despawn observers. After the migration:
+The pre-migration `astrodyn` schedule (PR #260 baseline) included
+registration systems, sync systems, and despawn observers. After the
+migration (now LANDED — see status banner at the top of this page):
 
 | System (today)                       | Fate under the new shape                                             |
 |--------------------------------------|----------------------------------------------------------------------|
@@ -505,7 +535,7 @@ frame.
 
 ## 11. #263 tie-in (in scope)
 
-[#263](https://github.com/simnaut/bevy_jeod/issues/263) Section A
+[#263](https://github.com/simnaut/astrodyn/issues/263) Section A
 catalogs the `TranslationalStateC<RootInertial>` type-lie for
 non-root bodies and three other untyped-frame leaks. The PR #260
 review thread flagged this repeatedly — derived-state systems
@@ -590,7 +620,14 @@ Five PRs, each landable independently with a clear exit
 criterion. Steps 1-3 are the frame-tree migration; step 4 is the
 final cutover; step 5 closes the #263 tie-in.
 
-### PR 1 — Land the prototype as additive infrastructure
+**All five PRs have landed.** PR 4 in particular shipped as
+[#280](https://github.com/simnaut/astrodyn/issues/280) (rewrite
+`frame_switch_system`, remove `FrameTreeR` Resource and `*FrameIdC`
+components, extend `SourceMutator`); PR 5 shipped as
+[#263](https://github.com/simnaut/astrodyn/issues/263) (type
+`TranslationalStateC<P: Planet>` end-to-end).
+
+### PR 1 — Land the prototype as additive infrastructure (LANDED)
 
 **Scope:**
 - Components `FrameTransC`, `FrameRotC`, `FrameAngVelC`,
@@ -598,7 +635,7 @@ final cutover; step 5 closes the #263 tie-in.
 - `RootFrameEntityR` resource.
 - `FrameStorage` trait + shared `compose_to_ancestor` /
   `common_ancestor` / `compute_relative_state` algorithms in
-  `jeod_frames::frame_storage`. `impl FrameStorage for FrameTree`
+  `astrodyn_frames::frame_storage`. `impl FrameStorage for FrameTree`
   in the same module.
 - `RelativeFrameState` SystemParam, `impl FrameStorage` for it,
   delegating its `relative_state` to the shared algorithm.
@@ -609,13 +646,13 @@ final cutover; step 5 closes the #263 tie-in.
   the shared algorithm matches `FrameTree`'s inherent methods.
 
 **Exit:** All existing tests pass. New components and SystemParam
-exposed in `bevy_jeod::prelude` so mission code can adopt them
+exposed in `astrodyn_bevy::prelude` so mission code can adopt them
 incrementally. `FrameTreeR` and the five `*FrameIdC` components
 remain.
 
 **Depends on #263:** No.
 
-### PR 2 — Rewrite mission-facing read paths
+### PR 2 — Rewrite mission-facing read paths (LANDED)
 
 **Scope:**
 - Identify any current mission-code consumers of
@@ -630,7 +667,7 @@ remain.
 
 **Depends on #263:** No.
 
-### PR 3 — Rewrite internal physics systems
+### PR 3 — Rewrite internal physics systems (LANDED)
 
 **Scope:**
 - Rewrite `gravity_computation_system`,
@@ -648,24 +685,24 @@ remain.
 **Depends on #263:** No (still using `<RootInertial>`-typed
 state).
 
-### PR 4 — Rewrite `frame_switch_system` and remove `FrameTreeR`
+### PR 4 — Rewrite `frame_switch_system` and remove `FrameTreeR` (LANDED — [#280](https://github.com/simnaut/astrodyn/issues/280))
 
 **Scope:**
 - Rewrite `frame_switch_system` to use `commands.entity(frame).insert(ChildOf(...))`
   + `RelativeFrameState` (as in Section 10).
-- Extend `SourceMutator` to cover all 5 `jeod_sim::source_state`
+- Extend `SourceMutator` to cover all 5 `astrodyn::source_state`
   functions.
 - Remove `FrameTreeR` Resource, `RootFrameIdR` Resource, all
   `*FrameIdC` components, sync systems, despawn observers.
 - Remove `RetiredPfixFrameIdC` (Bevy entity reuse handles the
   case).
 
-**Exit:** `FrameTreeR` is gone from `bevy_jeod`. All tests pass.
-`jeod_runner` is unchanged.
+**Exit:** `FrameTreeR` is gone from `astrodyn`. All tests pass.
+`astrodyn_runner` is unchanged.
 
 **Depends on #263:** No.
 
-### PR 5 — Type `TranslationalStateC` over parent frame (#263)
+### PR 5 — Type `TranslationalStateC` over parent frame (#263) (LANDED)
 
 **Scope:**
 - Add `Frame<P>` marker to source frame entities at registration.
@@ -701,14 +738,14 @@ the design doesn't preempt them.
 - **Naming**: `FrameEntityC` vs `FrameEntityRef` vs
   `BodyFrameRef`. Pick during PR 1.
 - **`SourceMutator` extension shape**: whether the 5
-  `jeod_sim::source_state` functions become methods or stay as
+  `astrodyn::source_state` functions become methods or stay as
   free functions over the mutator's components. Pick during
   PR 4.
 - **`Frame<RootInertial>` marker**: whether to introduce a
   `RootInertial` marker component, or to use a `Frame<RootInertial>`
   generic over the existing phantom. Pick during PR 5.
 - **Mass-tree integration**: the existing `MassTree`
-  (`crates/jeod_dynamics`) lives in the runner's `Simulation`
+  (`crates/astrodyn_dynamics`) lives in the runner's `Simulation`
   and isn't touched by this design. See Section 15 for the
   articulated-bodies extension covering mass composition,
   force/torque routing, and attach/detach in detail.
@@ -775,7 +812,7 @@ No new infrastructure beyond what #268 already lands.
 
 ### 15.2 Mass / inertia composition
 
-**Status today**: fully implemented in `crates/jeod_dynamics/src/mass_body.rs`,
+**Status today**: fully implemented in `crates/astrodyn_dynamics/src/mass_body.rs`,
 arena-shaped (`MassTree { nodes: Vec<MassBody>, parent:
 Vec<Option<MassBodyId>>, children: Vec<Vec<MassBodyId>> }`). Owned
 by `Simulation::mass_tree: Option<MassTree>` in the runner;
@@ -788,7 +825,7 @@ as `compose_to_ancestor` for the frame tree, just with `inertia`
 and `mass × offset²` instead of position/rotation:
 
 ```rust
-// jeod_dynamics::mass_body, paraphrased:
+// astrodyn_dynamics::mass_body, paraphrased:
 fn calc_composite_inertia(&mut self, id: MassBodyId) {
     let cm = self.nodes[id].composite_properties.position;
     let core_offset = core.position - cm;
@@ -857,7 +894,7 @@ kinematically after detach).
 Our runner already honours the *tree separation*: `MassTree` and
 `FrameTree` are independent arenas with no shared topology. What
 the runner does **not** yet carry is the `BodyRefFrame::mass_point`
-back-pointer — `jeod_dynamics::MassBody.mass_points` is a
+back-pointer — `astrodyn_dynamics::MassBody.mass_points` is a
 `Vec<MassPoint>` per body rather than a tree, and frames have no
 mass-side handle at all.
 
@@ -911,7 +948,7 @@ paths.
 The `FrameStorage` trait pattern (Section 7) has a direct analogue
 here: a `MassStorage` trait abstracting "give me the mass + offset
 of node `id`" lets the composition algorithm move from
-`jeod_dynamics::MassTree` (arena) to a Bevy `MassPropertiesC` query
+`astrodyn_dynamics::MassTree` (arena) to a Bevy `MassPropertiesC` query
 (ECS) without rewriting the math.
 
 **Risk**: low. The algorithm is well-tested in the runner; the
@@ -1136,9 +1173,9 @@ port of `combine_states_at_attach`.
 
 The atomicity contract this implies for the ECS-native shape:
 **mass-tree update + frame-tree update + integrator reset all
-complete before `JeodSet::Integration`.** Implementation is
+complete before `AstrodynSet::Integration`.** Implementation is
 straightforward — all three writes happen in `staging_system`
-before `JeodSet::Integration`, so the existing message-based
+before `AstrodynSet::Integration`, so the existing message-based
 attach handler is fine *if* it adds the integrator-reset writes.
 The "messages vs immediate Commands" sub-question gets answered:
 messages are fine because they're consumed early enough; the
@@ -1227,31 +1264,30 @@ Status legend:
 
 ### A.1 Items delivered by the #268 migration itself
 
-These are the deliverables of Section 13's PR sequence. All
-tracked under issue #268; no separate trackers needed.
+These are the deliverables of Section 13's PR sequence. **All landed.**
 
 | Item | Section | Status |
 |------|---------|--------|
-| `FrameTransC`, `FrameRotC`, `FrameAngVelC` components | 5, 13 PR 1 | #268 |
-| `*FrameMarker` marker components | 5, 13 PR 1 | #268 |
-| `FrameEntityC`, `PfixFrameEntityC`, `RootFrameEntityR` | 5, 13 PR 1 | #268 |
-| `FrameStorage` trait + shared algorithms in `jeod_frames::frame_storage` | 7, 13 PR 1 | #268 |
-| `RelativeFrameState` `SystemParam` | 6, 13 PR 1 | #268 |
-| `FrameOrigin` `SystemParam` | 6, 13 PR 2 | #268 |
-| Dual-write extensions to existing registration / sync / pfix-rotation systems | 9, 13 PR 1 | #268 |
-| Rewrite `gravity_computation_system` / `integration_system` to drop `FrameTreeR` reads | 9, 13 PR 3 | #268 |
-| Rewrite `frame_switch_system` to use `commands.entity(...).insert(ChildOf(...))` | 10, 13 PR 4 | #268 |
-| Extend `SourceMutator` to cover `jeod_sim::source_state`'s 5 functions | 6, 13 PR 4 | #268 |
-| Remove `FrameTreeR` Resource, `RootFrameIdR`, all `*FrameIdC` components, sync systems, despawn observers | 9, 13 PR 4 | #268 |
+| `FrameTransC`, `FrameRotC`, `FrameAngVelC` components | 5, 13 PR 1 | LANDED |
+| `*FrameMarker` marker components | 5, 13 PR 1 | LANDED |
+| `FrameEntityC`, `PfixFrameEntityC`, `RootFrameEntityR` | 5, 13 PR 1 | LANDED |
+| `FrameStorage` trait + shared algorithms in `astrodyn_frames::frame_storage` | 7, 13 PR 1 | LANDED |
+| `RelativeFrameState` `SystemParam` | 6, 13 PR 1 | LANDED |
+| `FrameOrigin` `SystemParam` | 6, 13 PR 2 | LANDED |
+| Dual-write extensions to existing registration / sync / pfix-rotation systems | 9, 13 PR 1 | LANDED (since removed at PR 4) |
+| Rewrite `gravity_computation_system` / `integration_system` to drop `FrameTreeR` reads | 9, 13 PR 3 | LANDED |
+| Rewrite `frame_switch_system` to use `commands.entity(...).insert(ChildOf(...))` | 10, 13 PR 4 | LANDED ([#280](https://github.com/simnaut/astrodyn/issues/280)) |
+| Extend `SourceMutator` to cover `astrodyn::source_state`'s 5 functions | 6, 13 PR 4 | LANDED ([#280](https://github.com/simnaut/astrodyn/issues/280)) |
+| Remove `FrameTreeR` Resource, `RootFrameIdR`, all `*FrameIdC` components, sync systems, despawn observers | 9, 13 PR 4 | LANDED ([#280](https://github.com/simnaut/astrodyn/issues/280)) |
 
 ### A.2 Items #268 *enables* but doesn't deliver — typed state
 
 | Item | Section | Status |
 |------|---------|--------|
-| `Frame<P>` markers on source frame entities + `Frame<RootInertial>` on root | 11, 13 PR 5 | **Tracked: [#263](https://github.com/simnaut/bevy_jeod/issues/263)** |
-| `TranslationalStateC<P>` typed over parent frame's planet | 11, 13 PR 5 | **Tracked: #263** |
-| Migration of every shift-vs-non-shift consumer per the RF.10 table | 11, 13 PR 5 | **Tracked: #263** |
-| RF.10 catalog upgrade from `partial` to `structural` for non-shift sites | 11, 13 PR 5 | **Tracked: #263** |
+| `Frame<P>` markers on source frame entities + `Frame<RootInertial>` on root | 11, 13 PR 5 | LANDED ([#263](https://github.com/simnaut/astrodyn/issues/263)) |
+| `TranslationalStateC<P>` typed over parent frame's planet | 11, 13 PR 5 | LANDED (#263) |
+| Migration of every shift-vs-non-shift consumer per the RF.10 table | 11, 13 PR 5 | LANDED (#263) |
+| RF.10 catalog upgrade from `partial` to `structural` for non-shift sites | 11, 13 PR 5 | LANDED (see `docs/JEOD_invariants.md`) |
 
 PR 5 of #268's migration is effectively the resolution path for
 #263's Bevy-component-genericity items.
@@ -1263,19 +1299,19 @@ tracked; several are not.
 
 | Item | Section | Status |
 |------|---------|--------|
-| Body-fixed kinematic chains (frame entities + `ChildOf` chains) | 15.1 | #268 (no separate work needed beyond migration) |
-| `joint_kinematics_system` writing variable-joint `FrameRotC` from joint state | 15.1 | **Untracked** — small system; bundle into the mission-code recipe issue or open new |
-| Bevy-side mass-tree (frames-as-entities for mass) — `MassChildOf` relation, mass-side queries | 15.2 | **Untracked** — substantive new issue |
-| `MassPointRef(Entity)` back-pointer (mirrors `BodyRefFrame::mass_point`) | 15.2 | **Untracked** — bundle into mass-tree issue |
-| `MassStorage` trait (analogue of `FrameStorage`) + `composite_mass_system` | 15.2 | **Untracked** — bundle into mass-tree issue |
-| Two attach paths in Bevy adapter (full vs kinematic-only) | 15.2, 15.4 | **Tracked: [#198](https://github.com/simnaut/bevy_jeod/issues/198) + [#206](https://github.com/simnaut/bevy_jeod/issues/206)** for the kinematic-only path; full-attach gaps untracked (see below) |
-| Composite-rigid-body propagation (`propagate_state_from_root_system`, port of `DynBody::propagate_state_from_structure`) | 15.3 | **Untracked** — substantive new issue |
-| `wrench_aggregation_system` (port of `BodyWrenchCollect` / `BodyForceCollect`) | 15.3 | **Untracked** — bundle into composite-rigid-body issue |
-| Bevy port of `combine_states_at_attach` (momentum conservation across attach) | 15.4 | **Untracked** — substantive new issue |
-| `DetachedSubtreeStateC` Component + `step_detached_system` (port of `step_ballistic`) | 15.4 | **Untracked** — bundle into momentum-conservation issue or open separately |
-| Frame-tree mutation in attach handler (Bevy `staging_system` does not currently touch `FrameTreeR`) | 15.4 | #268 (PR 4 frame-switch rewrite covers this once `FrameTreeR` is removed) |
-| **Integrator reset on attach** (GJ / ABM4 stale-bootstrap on topology change) — JEOD-precedent gap | 15.4 | **Untracked — NEW GAP surfaced from JEOD precedent**; needs an issue and a `bevy_parity_mass_attach_detach_with_gj` test |
-| `bevy_parity_mass_attach_detach` parity test | 15.4 | **Untracked** — bundle with momentum-conservation issue |
+| Body-fixed kinematic chains (frame entities + `ChildOf` chains) | 15.1 | LANDED with #268 |
+| `joint_kinematics_system` writing variable-joint `FrameRotC` from joint state | 15.1 | LANDED — see `crates/astrodyn_bevy/src/systems/` (constant-rate, sinusoidal, closure, multi-DOF drivers) |
+| Bevy-side mass-tree (frames-as-entities for mass) — `MassChildOf` relation, mass-side queries | 15.2 | LANDED ([#308](https://github.com/simnaut/astrodyn/issues/308)) |
+| `MassPointRef(Entity)` back-pointer (mirrors `BodyRefFrame::mass_point`) | 15.2 | LANDED |
+| `MassStorage` trait (analogue of `FrameStorage`) + `composite_mass_system` | 15.2 | LANDED — see `crates/astrodyn_bevy/src/mass_tree.rs` |
+| Two attach paths in Bevy adapter (full vs kinematic-only) | 15.2, 15.4 | LANDED ([#198](https://github.com/simnaut/astrodyn/issues/198), [#206](https://github.com/simnaut/astrodyn/issues/206), and the cross-integ-frame attach work in #299/#312/#314/#319/#350/#381) |
+| Composite-rigid-body propagation (`propagate_state_from_root_system`, port of `DynBody::propagate_state_from_structure`) | 15.3 | LANDED — see `crates/astrodyn_bevy/src/kinematic_propagation.rs` |
+| `wrench_aggregation_system` (port of `BodyWrenchCollect` / `BodyForceCollect`) | 15.3 | LANDED — see `crates/astrodyn_bevy/src/wrench.rs` |
+| Bevy port of `combine_states_at_attach` (momentum conservation across attach) | 15.4 | LANDED |
+| `DetachedSubtreeStateC` Component + `step_detached_system` (port of `step_ballistic`) | 15.4 | LANDED — see `step_detached_system::<P>` |
+| Frame-tree mutation in attach handler (Bevy `staging_system` does not currently touch `FrameTreeR`) | 15.4 | LANDED with PR 4 |
+| **Integrator reset on attach** (GJ / ABM4 stale-bootstrap on topology change) — JEOD-precedent gap | 15.4 | LANDED — `frame_attach_system` resets multi-step integrator history |
+| `bevy_parity_mass_attach_detach` parity test | 15.4 | LANDED — see `crates/astrodyn_verif_parity/tests/` |
 
 ### A.4 Items deliberately out of scope (no tracker needed)
 
@@ -1288,7 +1324,7 @@ Listed so the gaps are visible; not requesting trackers.
 | Featherstone or articulated-body-algorithm dynamics | 15.3 | JEOD precedent decides this — composite-rigid-body only. |
 | Slosh-style constrained-pendulum module | 15.3, 15.5 | A future module on top of composite-rigid-body, following JEOD's experimental pattern, if anyone needs it. |
 | Inverse kinematics / trajectory generation for arms | 15.5 | Mission-code concern, not physics scope. |
-| Multi-body contact beyond ground-contact ([#88](https://github.com/simnaut/bevy_jeod/issues/88)) | 15.5 | Tier 3 ground-contact landed in #88; further multi-body contact is a separate dynamics workstream. |
+| Multi-body contact beyond ground-contact ([#88](https://github.com/simnaut/astrodyn/issues/88)) | 15.5 | Tier 3 ground-contact landed in #88; further multi-body contact is a separate dynamics workstream. |
 | Sensor frames as named ports on bodies (JEOD `MassPoint` with names) | 15.5 | Maps naturally to frame entities under the body, but the ergonomic surface for declaring named ports is its own design. |
 | `BodyRefFrame::mass_point` back-pointer in the **runner** (currently absent — runner uses `Vec<MassPoint>`, not a sub-tree) | 15.2 | Discovered while reading JEOD; runner-side limitation, not on the Bevy adapter critical path. |
 
@@ -1315,37 +1351,47 @@ may bundle:
 
 | Issue | Title | Why it touches this design |
 |-------|-------|----------------------------|
-| [#198](https://github.com/simnaut/bevy_jeod/issues/198) | Implement frame-attached body integration (Phase 5 DB.13–DB.21 deferred invariants) | Closes the kinematic-only attach path (JEOD's `attach_to_frame`). Issue body cites `SIM_dyncomp RUN_attach_to_ref_frame` cross-validation. |
-| [#206](https://github.com/simnaut/bevy_jeod/issues/206) | Implement reference-frame attachment (SIM_ref_attach parity) | Same workstream as #198; #206's body explicitly notes "likely a single PR can close B1.1 + B1.9". |
-| [#199](https://github.com/simnaut/bevy_jeod/issues/199) | Support dynamic body-action lifecycle (SIM_removable_body_action parity) | Touches the attach/detach API surface (Bevy `Commands`-based body-action insertion). |
-| [#163](https://github.com/simnaut/bevy_jeod/issues/163) | Pre-1.0 API audit of jeod_runner::Simulation | The `SourceMutator` extension (A.1, PR 4) and the runner-side `BodyRefFrame::mass_point` gap (A.4) are natural items for this audit. |
-| [#65](https://github.com/simnaut/bevy_jeod/issues/65) | Performance optimizations (batch staging recompute, preallocate coupled integrator buffers) | The integrator-reset gap (A.3, NEW) interacts: a system that resets GJ/ABM4 state on topology change must coexist with batched staging. |
+| [#198](https://github.com/simnaut/astrodyn/issues/198) | Implement frame-attached body integration (Phase 5 DB.13–DB.21 deferred invariants) | Closes the kinematic-only attach path (JEOD's `attach_to_frame`). Issue body cites `SIM_dyncomp RUN_attach_to_ref_frame` cross-validation. |
+| [#206](https://github.com/simnaut/astrodyn/issues/206) | Implement reference-frame attachment (SIM_ref_attach parity) | Same workstream as #198; #206's body explicitly notes "likely a single PR can close B1.1 + B1.9". |
+| [#199](https://github.com/simnaut/astrodyn/issues/199) | Support dynamic body-action lifecycle (SIM_removable_body_action parity) | Touches the attach/detach API surface (Bevy `Commands`-based body-action insertion). |
+| [#163](https://github.com/simnaut/astrodyn/issues/163) | Pre-1.0 API audit of astrodyn_runner::Simulation | The `SourceMutator` extension (A.1, PR 4) and the runner-side `BodyRefFrame::mass_point` gap (A.4) are natural items for this audit. |
+| [#65](https://github.com/simnaut/astrodyn/issues/65) | Performance optimizations (batch staging recompute, preallocate coupled integrator buffers) | The integrator-reset gap (A.3, NEW) interacts: a system that resets GJ/ABM4 state on topology change must coexist with batched staging. |
 
-### A.7 Summary of items needing new tracker issues
+### A.7 Summary of items that originally needed new tracker issues
 
-Five distinct workstreams surfaced by the design have no current
-tracker. Recommend opening:
+The five distinct workstreams flagged at design time have all since
+been completed. Listed here for historical traceability:
 
-1. **Mass-tree ECS migration** (covers A.3 rows: ECS-native mass
-   tree, `MassChildOf` relation, `MassPointRef`, `MassStorage`
-   trait, `composite_mass_system`).
-2. **Composite-rigid-body propagation + wrench aggregation in
-   Bevy** (covers A.3 rows: `propagate_state_from_root_system`,
-   `wrench_aggregation_system`).
-3. **Bevy attach/detach: momentum conservation + ballistic
-   subtree tracking** (covers A.3 rows: port of
-   `combine_states_at_attach`, `DetachedSubtreeStateC`,
-   `step_detached_system`, `bevy_parity_mass_attach_detach` test).
-4. **Integrator-state reset on attach** (the new gap —
-   single-purpose issue with the GJ/ABM4 reset writes and the
-   `bevy_parity_mass_attach_detach_with_gj` test).
-5. **Joint-kinematics driver for variable joints** (the
-   `joint_kinematics_system` for declaratively driven joints —
-   small but worth its own tracker).
+1. **Mass-tree ECS migration** — LANDED via
+   [#308](https://github.com/simnaut/astrodyn/issues/308). Lives in
+   `crates/astrodyn_bevy/src/mass_tree.rs` and `components/mass_tree.rs`
+   (the `MassChildOf` relation, `MassPointRef`, `MassStorage` trait, and
+   `composite_mass_system`).
+2. **Composite-rigid-body propagation + wrench aggregation in Bevy** —
+   LANDED. `propagate_state_from_root_system` lives in
+   `crates/astrodyn_bevy/src/kinematic_propagation.rs`;
+   `wrench_aggregation_system` lives in `crates/astrodyn_bevy/src/wrench.rs`
+   (with the per-body collapse refactored under
+   [#358](https://github.com/simnaut/astrodyn/issues/358) and
+   [#363](https://github.com/simnaut/astrodyn/issues/363)).
+3. **Bevy attach/detach: momentum conservation + ballistic subtree
+   tracking** — LANDED. Cross-integ-frame attach via #299/#312/#314/#319/#350;
+   the runner-side cross-integ-frame attach kernel landed in
+   [#381](https://github.com/simnaut/astrodyn/issues/381);
+   staging-system simplification in
+   [#357](https://github.com/simnaut/astrodyn/issues/357).
+4. **Integrator-state reset on attach** — LANDED. `frame_attach_system`
+   resets multi-step integrator history (Gauss–Jackson, ABM4) when
+   topology changes.
+5. **Joint-kinematics driver for variable joints** — LANDED. Four
+   sibling drivers live in `crates/astrodyn_bevy/src/systems/`:
+   constant-rate, sinusoidal, closure, multi-DOF, all wired into
+   `AstrodynSet::EphemerisUpdate` with pairwise-disjoint exclusivity
+   enforced via `Without<...>` filters and `on_insert` hooks.
 
 ---
 
-**Prototype branch**: [`study/268-frame-tree-ecs-native`](https://github.com/simnaut/bevy_jeod/tree/study/268-frame-tree-ecs-native)
-**Prototype tests**: [`tests/prototype_relative_frame_state.rs`](https://github.com/simnaut/bevy_jeod/blob/study/268-frame-tree-ecs-native/tests/prototype_relative_frame_state.rs)
-**Frame-switch sketch**: [`src/frame_param.rs#frame_switch_system_ecs_native_sketch`](https://github.com/simnaut/bevy_jeod/blob/study/268-frame-tree-ecs-native/src/frame_param.rs)
+**Prototype branch**: [`study/268-frame-tree-ecs-native`](https://github.com/simnaut/astrodyn/tree/study/268-frame-tree-ecs-native)
+**Prototype tests**: [`tests/prototype_relative_frame_state.rs`](https://github.com/simnaut/astrodyn/blob/study/268-frame-tree-ecs-native/tests/prototype_relative_frame_state.rs)
+**Frame-switch sketch**: [`src/frame_param.rs#frame_switch_system_ecs_native_sketch`](https://github.com/simnaut/astrodyn/blob/study/268-frame-tree-ecs-native/src/frame_param.rs)
 

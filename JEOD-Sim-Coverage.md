@@ -1,11 +1,14 @@
 # JEOD SIM Coverage Map
 
-> **Audit anchor**: this map reflects the bevy_jeod tree at commit
-> [`587e2e7`](https://github.com/simnaut/bevy_jeod/commit/587e2e7ee9a58ea49e14d223701032a19c8ac8d1)
-> versus JEOD v5.4. Per-RUN verdicts were re-derived by reading each JEOD
-> SIM's `S_define`, `Modified_data/`, `SET_test/RUN_*/input.py`, and
-> comparing against the corresponding bevy_jeod tier3 test source — not
-> just by checking that a test name exists.
+> **Audit anchor**: this map reflects the astrodyn tree at commit
+> [`0f9213e`](https://github.com/simnaut/astrodyn/commit/0f9213e)
+> (2026-05-08) versus JEOD v5.4. Per-RUN verdicts were re-derived by
+> reading each JEOD SIM's `S_define`, `Modified_data/`,
+> `SET_test/RUN_*/input.py`, and comparing against the corresponding
+> astrodyn tier3 test source — not just by checking that a test name
+> exists. After the workspace rebrand (#387), all `tier3_*` tests live in
+> `crates/astrodyn_verif_jeod/tests/`; Bevy parity siblings live in
+> `crates/astrodyn_verif_parity/tests/bevy_parity_*.rs`.
 
 This page is the authoritative per-SIM, per-RUN coverage view. It
 supersedes earlier "covered/partial/not-covered" tables that scored at the
@@ -48,8 +51,8 @@ where relevant but do not count toward Tier 3 coverage on their own.
 | JEOD SIM | RUNs | Verdict | Our tier3 tests / detail |
 |----------|------|---------|--------------------------|
 | SIM_orbinit | ~46 (across 4 orbit-family directories) | **partial — 5/46 RUNs CSV-validated** | Docker-cross-validated: `tier3_orbinit_docker_run0001_iss_inertial`, `_run0101_sts_inertial`, `_run0201_iss_pfix`, `_run0301_sts_pfix`, `_run0401_sts_trans_state`. Family invariants (analytical, no JEOD CSV): `tier3_orbinit_circular_leo`, `_eccentric`, `_equatorial`, `_highly_eccentric`, `_hyperbolic`, `_near_parabolic`, `_polar`, `_retrograde`, `_roundtrip_*` (8 round-trip tests). Conversion-correctness via `tier3_simulation_orbinit_cross_consistency` and `tier3_bevy_orbinit_cross_consistency`. **Gap**: 41 of 46 JEOD-source RUNs have no per-RUN trajectory cross-validation. |
-| SIM_lvlh_init | 2 (rectilinear, curvilinear) | **not covered** | The LVLH derived-state tests (`tier3_simulation_lvlh*`, `tier3_bevy_lvlh*`) exercise LVLH **output**, not LVLH **initialization** as a body action. Spawning a vehicle from LVLH-relative IC has no Tier 3 cross-validation. |
-| SIM_ref_attach | 2 (matrix, point-to-point) | **not covered** | Frame-attached body-action path is Phase-5 deferred; no test. |
+| SIM_lvlh_init | 2 (rectilinear, curvilinear) | **partial — same physics, different harness** | `tier3_simulation_run2_lvlh_rot_init_propagation` exercises `BodyAction::InitLvlhRot` end-to-end (computes t=0 attitude from JEOD's YPR + LVLH-rate IC, then propagates 8 h vs the run2 CSV). `bevy_parity_init_lvlh_rot_lvlh_rate_frame_dispatches` and `bevy_parity_init_lvlh_rot_writes_rotational_state_in_body_frame` add Bevy-side parity. The two JEOD `lvlh_init` RUNs (rectilinear/curvilinear) are not driven directly; coverage rides on the dyncomp_run2 reference. |
+| SIM_ref_attach | 2 (matrix, point-to-point) | **fully covered** | `tier3_sim_ref_attach_matrix` (RUN_ref_attach_matrix: matrix attach to Earth.pfix at t=50, propagate to t=100) and `tier3_sim_ref_attach_pt2pt` (RUN_ref_attach_pt2pt: `BodyAttachAligned` named-point attach via `Simulation::attach_to_frame_aligned`). Pre- and post-attach windows both cross-validated against JEOD CSVs. |
 | SIM_verif_attach_mass | 21 | **partial — 8/21 RUNs** | `tier3_sim_attach_mass` covers RUN_01, 02, 03, 04, 10, 11, 101, 102. JEOD `mass.out` files cross-validated for those 8. The other 13 RUNs (advanced attach geometries, reattachment patterns) are not exercised. |
 | SIM_verif_frame_switch | 2 | **fully covered** | `tier3_apollo8_frame_switch` (Earth↔Moon switch at lunar approach) and `tier3_apollo8_eci_integ` (companion test for ECI integration before switch). |
 
@@ -57,7 +60,7 @@ where relevant but do not count toward Tier 3 coverage on their own.
 
 | JEOD SIM | RUNs | Verdict | Our tier3 tests / detail |
 |----------|------|---------|--------------------------|
-| SIM_Euler | 3 | **fully covered** | `tier3_simulation_euler`, `_euler_ecc`, `_euler_equ` + `tier3_bevy_euler*` parity. Plus 6 JEOD reference test vectors at Tier 2 in `jeod_math`. |
+| SIM_Euler | 3 | **fully covered** | `tier3_simulation_euler`, `_euler_ecc`, `_euler_equ` + `tier3_bevy_euler*` parity. Plus 6 JEOD reference test vectors at Tier 2 in `astrodyn_math`. |
 | SIM_LVLH | 3 (equatorial, eccentric, inclined) | **fully covered** | `tier3_simulation_lvlh`, `_lvlh_ecc`, `_lvlh_equ` + `tier3_bevy_lvlh*` parity + `tier3_lvlh_eccentric_orbit`, `_periodicity`, `_retrograde_orbit` analytical. |
 | SIM_LvlhRelative | 2 | **fully covered** | `tier3_simulation_lvlhrel_test0/test1` + `tier3_bevy_lvlhrel_*` + `tier3_sim_lvlh_relative_consistency`. |
 | SIM_NED | 3 | **fully covered** | `tier3_simulation_ned_polar`, `_ned_sph_inc`, `_ned_sph_polar` + `tier3_bevy_ned_sph_*` parity. Polar-orbit longitude has documented numerical instability (atan2 sensitivity). |
@@ -70,12 +73,12 @@ where relevant but do not count toward Tier 3 coverage on their own.
 
 | JEOD SIM | RUNs | Verdict | Our tier3 tests / detail |
 |----------|------|---------|--------------------------|
-| SIM_dyncomp | 30 | **partial — 20/30 fully, 2/30 partial, 5/30 not covered, 3/30 n/a** | See [per-RUN table](#sim_dyncomp-per-run-30-runs) below. |
+| SIM_dyncomp | 30 | **partial — 21/30 fully, 2/30 partial, 5/30 not covered, 2/30 n/a** | See [per-RUN table](#sim_dyncomp-per-run-30-runs) below. |
 | SIM_dyncomp_structure | 1 (parametric mass-tree sweep) | **partial — same physics, different config** | `tier3_apollo_mass_tree`, `tier3_mass_attach_detach`, `tier3_mass_*` (8 invariant tests). No direct structure-sweep RUN cross-validation. |
 | SIM_force_torque | 1 | **fully covered** | `tier3_force_constant_acceleration`, `_and_torque_decoupled`, `_symmetric_impulse_returns_to_rest`, `tier3_torque_constant_angular_acceleration`, `tier3_sim_torque_simple_run01..06` (6 RUNs), `tier3_sim_force_torque_response`. |
-| SIM_verif_attach_detach | 3 | **fully covered** | `tier3_sim_attach_detach_simple`, `_child_derivative_t0`, `_complex_t0` + `tier3_mass_detach_all_children`, `_recovers_original`, `_reattach_different_position`. |
+| SIM_verif_attach_detach | 3 (RUN_simple_attach_detach, RUN_complex_attach_detach, RUN_compute_child_derivative) | **fully covered** | Trajectory cross-val: `tier3_sim_attach_detach_trajectory_simple` (RUN_simple, full pre-attach + attached + post-detach windows via `Simulation::attach`/`detach`), `tier3_sim_complex_attach_detach_pre_attach_trajectory` + `_rerooting_topology` (RUN_complex chained-attach re-rooting), `tier3_sim_compute_child_derivative_pre_attach_trajectory` + `_rerooting_topology` + `_full_trajectory` (RUN_compute_child_derivative force/torque scheduling on kinematic children). Plus mass-tree analytical: `tier3_mass_detach_all_children`, `_recovers_original`, `_reattach_different_position` (10 functions in `tier3_mass_attach_detach.rs`). Bevy parity: `bevy_parity_attach_detach_trajectory_simple`, `bevy_parity_chained_attach_*`, `bevy_parity_kinematic_propagation_simple_chain`, `bevy_parity_attach_non_root_integ_source_*`, `bevy_parity_detach_non_root_integ_source_*`, `bevy_parity_mass_attach_*`, `bevy_parity_mass_detach_*`. |
 | SIM_verif_shutdown | 1 | **n/a — Rust Drop** | JEOD shutdown sequence; Rust ownership cleans up resources automatically. |
-| SIM_removable_body_action | 1 | **not covered** | Dynamic add/remove of body actions at runtime not exposed; static action set per scenario. |
+| SIM_removable_body_action | 1 (RUN_1, 1-second logging-only) | **fully covered (via dyncomp_run2 proxy)** | `bevy_parity_body_action_lifecycle` mirrors JEOD's `mass.py` add → remove → re-add lifecycle on the Bevy adapter and propagates the resulting orbit against the `dyncomp_run2_state.csv` reference (numerically identical because spherical-Earth point-mass cancels vehicle mass). `bevy_parity_body_action_init_mass_resets_abm4_history`, `bevy_parity_body_action_init_trans_resets_abm4_history`, and `bevy_parity_body_action_startup_message_applies_exactly_once` cover specific lifecycle invariants. `tier3_bevy_parity_body_action_init_lifecycle` adds the runner-side parity. |
 | SIM_RELKIN_VERIF | 1 (RUN_relkin_test) | **partial — same physics, no JEOD CSV** | Relative kinematics exercised via `tier3_relative_*` analytical and `tier3_simulation_relative_*`. No SIM_RELKIN-specific RUN cross-validation. |
 
 ## environment / time
@@ -94,7 +97,7 @@ where relevant but do not count toward Tier 3 coverage on their own.
 
 | JEOD SIM | RUNs | Verdict | Our tier3 tests / detail |
 |----------|------|---------|--------------------------|
-| SIM_grav_accel_verif | 1 (RUN_01: 4×4 + 8×8 SH static check) | **fully covered (mixed-tier)** | Tier 2: `jeod_gravity::jeod_validation::spherical_harmonics_40_test_vectors` validates 40 JEOD reference vectors statically. Tier 3 via SIM_dyncomp proxy: `tier3_simulation_run3a_sh4x4` + `_run3b_sh8x8` exercise the same gravity setup in trajectory cross-val. **Note**: no test directly targets SIM_grav_accel_verif's CSV; coverage is via the equivalent SIM_dyncomp RUNs. |
+| SIM_grav_accel_verif | 1 (RUN_01: 4×4 + 8×8 SH static check) | **fully covered (mixed-tier)** | Tier 2: `astrodyn_gravity::jeod_validation::spherical_harmonics_40_test_vectors` validates 40 JEOD reference vectors statically. Tier 3 via SIM_dyncomp proxy: `tier3_simulation_run3a_sh4x4` + `_run3b_sh8x8` exercise the same gravity setup in trajectory cross-val. **Note**: no test directly targets SIM_grav_accel_verif's CSV; coverage is via the equivalent SIM_dyncomp RUNs. |
 | SIM_csr_compare | 1 (CSR vs GGM) | **not covered** | CSR coefficient set not ingested. We use GGM05C/GGM02C only. Tracked in [Audit-Findings](./Audit-Findings) B1.10. |
 | SIM_mercury | 3 (RUN_newtonian, RUN_relativistic_sun, RUN_ephemeris) | **fully covered** | `tier3_mercury_jeod_advance_rate` reads 774MB Newtonian/relativistic CSVs, detects ~6800 periapsis events, measures GR rate (40–46 arcsec/century vs 43 theoretical). `tier3_mercury_perihelion_advance_rate` self-validates over 200 orbits. `tier3_simulation_mercury_relativistic_effect` 10-orbit sanity. `tier3_bevy_mercury_relativistic` + `tier3_bevy_relativistic_moving_source` parity. |
 | SIM_tide_verif | 2 (RUN_01, RUN_02) | **partial — 1/2 RUNs** | `tier3_simulation_tide_run01` covers RUN_01 with JEOD CSV; `tier3_bevy_tidal_sh4x4` and `tier3_sh4x4_rnp` add Bevy parity. RUN_02 not tested. |
@@ -114,8 +117,8 @@ where relevant but do not count toward Tier 3 coverage on their own.
 | JEOD SIM | RUNs | Verdict | Our tier3 tests / detail |
 |----------|------|---------|--------------------------|
 | SIM_VER_DRAG | 11 (3 ballistic + 8 flat-plate variants) | **partial — 10/11 RUNs** | Ballistic: `tier3_sim_drag_ver_bc`, `_ver_cd` (2 of 3 RUNs). Flat-plate: `tier3_sim_drag_ver_flatplate_calc_eps00`, `_eps05`, `_eps1`, `_diffuse`, `_mixed`, `_specular`, `_orbiter`, `_torque` (all 8 variants). Plus `tier3_sim_drag_flatplate_ver`, `tier3_sim_drag_analytical`, 8 `tier3_drag_*` analytical. **Gap**: `RUN_aero_drag_const` (constant-force mode) not ported (config gap, not physics gap). |
-| SIM_contact | 8 (point, point off-center, line, line-point, line-arbitrary, line-inverse, line-side-to-side) | **fully covered** | `tier3_contact_point_pair`, `_point_off_center`, `_line_pair`, `_line_point`, `_line_side_to_side`. Tests load JEOD CSVs, integrate with RK4 dt=0.01s, cross-validate trajectory + force/torque. **Note: this is an upgrade from the old doc which said "not covered, body-to-body contact forces not ported" — that was stale; contact mechanics is ported in `crates/jeod_interactions/src/contact.rs`.** |
-| SIM_ground_contact | 1 (RUN_contact_ground) | **not covered** | `tier3_contact_ground` exists but is `#[ignore]` with panic; requires `GroundFacet` (sphere-vs-plane geometry) which is not yet ported. Tracked in [Audit-Findings](./Audit-Findings) B1.8. |
+| SIM_contact | 8 (point, point off-center, line, line-point, line-arbitrary, line-inverse, line-side-to-side) | **fully covered** | `tier3_contact_point_pair`, `_point_off_center`, `_line_pair`, `_line_point`, `_line_side_to_side`. Tests load JEOD CSVs, integrate with RK4 dt=0.01s, cross-validate trajectory + force/torque. **Note: this is an upgrade from the old doc which said "not covered, body-to-body contact forces not ported" — that was stale; contact mechanics is ported in `crates/astrodyn_interactions/src/contact.rs`.** |
+| SIM_ground_contact | 1 (RUN_contact_ground) | **fully covered** | `tier3_contact_ground` cross-validates against `contact_ground_contact_state.csv`. `GroundFacet` (sphere-vs-plane geometry, Phase::Initialization / Phase::SteadyState) is ported in `crates/astrodyn_runner` + `astrodyn_interactions`. The earlier `#[ignore]` gating is gone. |
 | SIM_grav_torque_verif | 1 (RUN_01) | **fully covered** (via dyncomp) | Exercised in greater fidelity through SIM_dyncomp RUN_10 series: `tier3_simulation_run10a_gravity_torque`, `_run10c_gravity_torque_elliptical`, `_run10d_gravity_torque_elliptical_rate`, plus `tier3_bevy_gravity_torque_sixdof` and `tier3_bevy_run10c/10d` parity. |
 | SIM_torque_compare_simple | 6 (RUN_01–06: scalar inertia/orbit sweep) | **partial — same physics, different scenario** | `tier3_sim_torque_simple_run01..06` (6 RUNs) exist but exercise simple-impulse torque scenarios; not the JEOD scalar-sweep input set. The physics is verified more comprehensively via SIM_dyncomp RUN_10 (multi-body, higher-fidelity mass tree). |
 | SIM_1_BASIC (SRP) | 3 (RUN_basic, RUN_basic_cr, RUN_basic_dynbody) | **fully covered** | `tier3_simulation_srp_basic_default`, `_srp_basic_varied_cr`, plus `tier3_bevy_srp_basic_default`, `_varied_cr`. `tier3_srp_1st_order_trajectory` adds first-order analytical. |
@@ -136,7 +139,7 @@ where relevant but do not count toward Tier 3 coverage on their own.
 | SIM_NED_VERIF | 1 (NED) | **fully covered** | See SIM_NED (derived_state); same test coverage. |
 | SIM_LVLH_Frame | 1 (LVLH) | **fully covered** | See SIM_LVLH (derived_state); same test coverage. |
 | SIM_REF_FRAMES | 1 (frame-tree topology) | **partial — same physics, no dedicated topology test** | Frame-tree operations are exercised correctly by every relative-state and derived-state test transitively. No isolated frame-graph test exists. |
-| SIM_math_verif | 1 (vector/matrix/numerical) | **derived** | Math kernel exercised by every test; direct unit tests live at Tier 1 in `jeod_math`. |
+| SIM_math_verif | 1 (vector/matrix/numerical) | **derived** | Math kernel exercised by every test; direct unit tests live at Tier 1 in `astrodyn_math`. |
 | SIM_ARTICULATION | 1 (moving facets) | **not covered** | Articulated surfaces (rotating panels, opening payload bays) not implemented. Static surfaces only. Tracked in [Audit-Findings](./Audit-Findings) B2.4. |
 | SIM_SURFACE_MODEL | 1 | **partial — static facets only** | Flat-plate facet calculations validated via SRP/drag tests (e.g. `tier3_sim_drag_ver_flatplate_orbiter` covers the 6-plate orbiter geometry). Dynamic surface reconfiguration not ported. |
 | SIM_container | 1 | **n/a — Rust collections** | JEOD checkpointable containers replaced by `Vec`/`HashMap` + Bevy reflection. |
@@ -157,7 +160,7 @@ where relevant but do not count toward Tier 3 coverage on their own.
 
 ## SIM_dyncomp per-RUN (30 RUNs)
 
-The canonical cross-validation target. Every "covered" claim here was verified by reading both the JEOD `SET_test/RUN_*/input.py` + `Modified_data/` configuration and the corresponding bevy_jeod tier3 test source.
+The canonical cross-validation target. Every "covered" claim here was verified by reading both the JEOD `SET_test/RUN_*/input.py` + `Modified_data/` configuration and the corresponding astrodyn tier3 test source.
 
 | RUN | Physics config | Our tier3 test(s) | Verdict |
 |-----|----------------|---------------------|---------|
@@ -188,11 +191,11 @@ The canonical cross-validation target. Every "covered" claim here was verified b
 | RUN_10B | Gravity gradient torque, cylinder mass, circular, 6-DOF, 0° attitude | — (JEOD CSV exists but no test) | **not covered** |
 | RUN_10C | Gravity gradient torque, cylinder mass, **elliptical**, zero ω | `tier3_simulation_run10c_gravity_torque_elliptical`, `tier3_bevy_run10c_gravity_torque_elliptical` | **fully covered** |
 | RUN_10D | Gravity gradient torque, cylinder mass, elliptical, with ω | `tier3_simulation_run10d_gravity_torque_elliptical_rate`, `tier3_bevy_run10d_gravity_torque_elliptical_rate` | **fully covered** |
-| RUN_attach_to_ref_frame | Body attached to non-inertial frame | — | **not covered (Phase-5 deferred)** |
+| RUN_attach_to_ref_frame | Body attached to non-inertial frame, multi-attach lifecycle (8h ISS + 8×8 SH + Sun/Moon + MET drag + GG-torque, attach/detach/maneuver schedule at t=1000/1400/1800/2000–2050/2200/2600) | `tier3_sim_dyncomp_run_attach_to_ref_frame` | **fully covered** |
 | RUN_checkpoint_create | Trick checkpoint serialization | — | **n/a — Bevy reflection** (covers state, not active integrator state) |
 | RUN_checkpoint_restart | Trick checkpoint restore | — | **n/a — same as create** |
 
-**SIM_dyncomp summary**: 20 fully covered, 2 partial (analytical, no CSV), 6 not covered (RUN_1, 6C, 6D, 9B, 10B, attach_to_ref_frame), 2 n/a (checkpoints).
+**SIM_dyncomp summary**: 21 fully covered, 2 partial (analytical, no CSV), 5 not covered (RUN_1, 6C, 6D, 9B, 10B), 2 n/a (checkpoints).
 
 ---
 
@@ -200,15 +203,15 @@ The canonical cross-validation target. Every "covered" claim here was verified b
 
 | Status | Count | Of which |
 |--------|-------|----------|
-| **fully covered** | 32 | tier3 + matching IC + matching physics + JEOD CSV cross-validation |
+| **fully covered** | 35 | tier3 + matching IC + matching physics + JEOD CSV cross-validation |
 | **partial (N/M RUNs)** | 15 | some RUNs covered, others not — listed explicitly |
-| **partial (same physics, no JEOD CSV)** | 5 | code path exercised but not against JEOD reference output |
+| **partial (same physics, no JEOD CSV)** | 6 | code path exercised but not against JEOD reference output |
 | **derived** | 4 | exercised transitively (math, planet constants, ephemeris) |
-| **not covered** | 7 | real gaps |
+| **not covered** | 3 | real gaps |
 | **n/a + Rust/Bevy equivalent** | 7 | infrastructure replaced by Rust/Bevy idioms |
 | **Total SIMs** | 70 | (67 model-level + 3 integrated) |
 
-Plus SIM_dyncomp's 30 RUNs counted at the RUN level: 20 fully + 2 partial + 6 not + 2 n/a = 30.
+Plus SIM_dyncomp's 30 RUNs counted at the RUN level: 21 fully + 2 partial + 5 not + 2 n/a = 30.
 
 ## Gap follow-ups
 
@@ -219,12 +222,11 @@ Real gaps (the "not covered" + "partial — same physics, no JEOD CSV" rows) are
 3. **SIM_verif_attach_mass per-RUN** — same for the 13 uncovered mass-tree RUNs.
 4. **SIM_Earth_Moon RUN_rosetta** — Audit-Findings B1.6.
 5. **SIM_Mars RUN_phobos / RUN_orb_init_phobos** — Audit-Findings B1.7.
-6. **SIM_ground_contact** — `GroundFacet` geometry not yet ported; Audit-Findings B1.8.
-7. **SIM_csr_compare** — decide on CSR coefficient support; Audit-Findings B1.10.
+6. **SIM_csr_compare** — decide on CSR coefficient support; Audit-Findings B1.10.
 
 ## How to keep this page current
 
-This page is a snapshot at commit `587e2e7`. When a new tier3 test lands or
+This page is a snapshot at commit `0f9213e`. When a new tier3 test lands or
 JEOD's verification suite is upgraded, re-run the four-domain investigation
 (see commit history for the methodology) and update verdicts row by row.
 Do not silently widen "fully covered" to absorb new RUNs that aren't

@@ -10,8 +10,8 @@ than a regression. When a discrepancy can be traced to a formula, constant, or s
 convention it is a bug and must be fixed (see `CLAUDE.md` "No Half-Baked
 Implementations"); only differences from the sources below should widen a
 tolerance. Root-cause analysis for the 8-hour trajectory residuals is captured
-in [#6](https://github.com/simnaut/bevy_jeod/issues/6), the DE421 path in [#27](https://github.com/simnaut/bevy_jeod/issues/27), and the SRP thermal residual in
-[#13](https://github.com/simnaut/bevy_jeod/issues/13) / [#114](https://github.com/simnaut/bevy_jeod/issues/114).
+in [#6](https://github.com/simnaut/astrodyn/issues/6), the DE421 path in [#27](https://github.com/simnaut/astrodyn/issues/27), and the SRP thermal residual in
+[#13](https://github.com/simnaut/astrodyn/issues/13) / [#114](https://github.com/simnaut/astrodyn/issues/114).
 
 ## GCC vs LLVM floating-point (trajectory and RNP)
 
@@ -19,8 +19,8 @@ in [#6](https://github.com/simnaut/bevy_jeod/issues/6), the DE421 path in [#27](
   8-hour ISS orbit at dt=0.03125 s (921 600 RK4 steps); ~1.96e-11 element-wise
   on the composed `T_parent_this` RNP matrix; ~4.4e-8 rad attitude quaternion
   and ~3e-18 rad/s angular velocity.
-- **Where observed:** [#6](https://github.com/simnaut/bevy_jeod/issues/6); tolerances in
-  `crates/jeod_runner/tests/tier3_sim_dyncomp_run3.rs:189` (RUN_3A: 4×4 SH +
+- **Where observed:** [#6](https://github.com/simnaut/astrodyn/issues/6); tolerances in
+  `crates/astrodyn_verif_jeod/tests/tier3_sim_dyncomp_run3.rs:189` (RUN_3A: 4×4 SH +
   RNP) and `:201` (RUN_3B: 8×8 SH + RNP).
 - **Root cause:** Identical formulae, different toolchain. GCC may emit
   single-rounded `fma(a,b,c)` where LLVM emits a double-rounded `a*b + c`;
@@ -40,14 +40,14 @@ in [#6](https://github.com/simnaut/bevy_jeod/issues/6), the DE421 path in [#27](
 - **Symptom / magnitude:** ~10 arcseconds directional offset on the Sun
   vector, with bounded solar-beta residuals at the
   `tier3_sim_solar_beta_edge.rs` tolerances (1.892e-5 / 3.446e-5 rad);
-  the ~5e-5 to 1.5e-4 rad/day growth originally reported in [#27](https://github.com/simnaut/bevy_jeod/issues/27) was
+  the ~5e-5 to 1.5e-4 rad/day growth originally reported in [#27](https://github.com/simnaut/astrodyn/issues/27) was
   Phase 4b historical observation and no longer holds at current
   tolerances. Also: constant ~0.31 m offset on Moon-centered state
   after Apollo frame switch; ~0.97 m position over a 7-day Earth-Moon
   Clementine trajectory; ~2 m position drift on the SIM_Tides 23-day
   case.
-- **Where observed:** [#27](https://github.com/simnaut/bevy_jeod/issues/27); commentary in
-  `crates/jeod_runner/tests/tier3_sim_torque_simple.rs:20`,
+- **Where observed:** [#27](https://github.com/simnaut/astrodyn/issues/27); commentary in
+  `crates/astrodyn_verif_jeod/tests/tier3_sim_torque_simple.rs:20`,
   `tier3_apollo8_frame_switch.rs:334`, `tier3_sim_earth_moon.rs:261`,
   `tier3_sim_tide_verif.rs:281`, `tier3_sim_solar_beta_edge.rs`
   (beta_tol 1.892e-5 / 3.446e-5 rad).
@@ -63,8 +63,9 @@ in [#6](https://github.com/simnaut/bevy_jeod/issues/6), the DE421 path in [#27](
   SIM_Tides, where we have no DE405 LE BSP), there is an additional
   ephemeris-model mismatch on top of the interpolation difference.
 - **Why irreducible:** Eliminating the residual requires either porting
-  JEOD's DE4xx reader to Rust (~200 lines of Chebyshev evaluation, tracked
-  in [#27](https://github.com/simnaut/bevy_jeod/issues/27) option A) or linking against cspice, which would contradict the
+  JEOD's DE4xx reader to Rust (~200 lines of Chebyshev evaluation —
+  considered as option A in closed [#27](https://github.com/simnaut/astrodyn/issues/27),
+  not pursued) or linking against cspice, which would contradict the
   pure-Rust scope of this project. The offset is constant in direction
   and bounded — it does not indicate a formula discrepancy.
 
@@ -73,11 +74,12 @@ in [#6](https://github.com/simnaut/bevy_jeod/issues/6), the DE421 path in [#27](
 - **Symptom / magnitude:** ~0.034 m position per component over 23 days on
   SIM_3_ORBIT (down from ~3 m when plate temperatures were integrated
   through every RK4 stage); ~83 m on SIM_3_ORBIT_1st_ORDER. Earlier
-  Euler-at-dt=1 s variant was 24.7 m and documented in [#13](https://github.com/simnaut/bevy_jeod/issues/13).
-- **Where observed:** `crates/jeod_runner/tests/tier3_sim_srp.rs:343` and
+  Euler-at-dt=1 s variant was 24.7 m and documented in [#13](https://github.com/simnaut/astrodyn/issues/13).
+- **Where observed:** `crates/astrodyn_verif_jeod/tests/tier3_sim_srp.rs:343` and
   `tier3_sim_srp_1st_order.rs:279`; closure rationale in
-  [#13](https://github.com/simnaut/bevy_jeod/issues/13); remaining convergence path tracked in [#114](https://github.com/simnaut/bevy_jeod/issues/114)
-  (tasks 5.33 / 5.34, DynManager multi-integrable-object scheduling).
+  [#13](https://github.com/simnaut/astrodyn/issues/13); remaining convergence path discussed in
+  closed [#114](https://github.com/simnaut/astrodyn/issues/114) (tasks 5.33 / 5.34, DynManager multi-integrable-object scheduling — closed
+  with the residual accepted as accumulated FP noise on the scheduled-class path).
 - **Root cause:** On standard SIM_3_ORBIT, JEOD's `radiation.sm`
   scheduled-class path computes `temp_dot()` once per integration step
   and holds that derivative constant across the RK4 stages; our Rust
@@ -87,14 +89,14 @@ in [#6](https://github.com/simnaut/bevy_jeod/issues/6), the DE421 path in [#27](
   irreducible numerical differences in the coupled SRP/thermal update
   pipeline. By contrast, configs that use derivative-class / first-order
   thermal integration (SIM_3_ORBIT_1st_ORDER) still expose the larger
-  scheduling-coupling gap discussed in [#114](https://github.com/simnaut/bevy_jeod/issues/114), where JEOD advances plate
+  scheduling-coupling gap discussed in [#114](https://github.com/simnaut/astrodyn/issues/114), where JEOD advances plate
   temperatures as part of the coupled ODE state via
   `ThermalIntegrableObject`.
 - **Why irreducible:** For SIM_3_ORBIT, the port already matches JEOD's
   scheduled-per-step thermal update, so the remaining ~0.03 m residual
   meets the <5 m Phase 5 budget and is accepted as numerical noise
   rather than a missing integrator feature. The DynManager
-  multi-integrable-object work in [#114](https://github.com/simnaut/bevy_jeod/issues/114) remains relevant to derivative-
+  multi-integrable-object work in [#114](https://github.com/simnaut/astrodyn/issues/114) remains relevant to derivative-
   class / first-order SRP configurations, where matching JEOD requires
   adding plate temperatures to the RK4 state vector and scheduling them
   alongside orbital state.
@@ -105,7 +107,7 @@ in [#6](https://github.com/simnaut/bevy_jeod/issues/6), the DE421 path in [#27](
   JEOD's logged inertial velocity to <1.1e-12 m/s — a few ULPs of
   |v|≈7500 m/s.
 - **Where observed:**
-  `crates/jeod_runner/tests/tier3_sim_drag_ver.rs:118` (tolerance
+  `crates/astrodyn_verif_jeod/tests/tier3_sim_drag_ver.rs:118` (tolerance
   rationale) and line 124 (assertion).
 - **Root cause:** Both sides reduce the planet-fixed-to-inertial rotation
   to `libm::sin`/`cos` of the same f64 argument. Differences are limited
@@ -122,7 +124,7 @@ in [#6](https://github.com/simnaut/bevy_jeod/issues/6), the DE421 path in [#27](
   (RUN_ell_polar, RUN_sph_polar) vs ~6.5e-8 rad on the inclined RUN_sph_inc.
   Altitude and latitude remain well-behaved at ~2e-4 m and ~1e-8 rad.
 - **Where observed:**
-  `crates/jeod_runner/tests/tier3_sim_ned_edge.rs:244` (polar) and
+  `crates/astrodyn_verif_jeod/tests/tier3_sim_ned_edge.rs:244` (polar) and
   `:268` (inclined) — tolerance comments at lines 246-250; also flagged in
   `CLAUDE.md` "Common Pitfalls".
 - **Root cause:** At latitude ±90° every meridian converges on the pole,
