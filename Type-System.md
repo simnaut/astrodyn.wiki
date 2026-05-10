@@ -1,9 +1,12 @@
 # The astrodyn Type System
 
-*Last updated 2026-05-08 (covers the type-system follow-on PRs through #388,
+*Last updated 2026-05-10 (covers type-system follow-on PRs through #417,
 including the Vehicle phantom kind, `<SelfRef>`/`<SelfPlanet>` discipline
-(`TS.01`), and the typed `GravParam<P>` / `OrbitalElements<P>` /
-`AtmosphereState<P>` wave.)*
+(`TS.01`), the typed `GravParam<P>` / `OrbitalElements<P>` / `AtmosphereState<P>`
+wave, untyped-construction discontinuation at the public surface (#397),
+round-trip property tests for every typed sibling (#398), typed
+`Simulation::body_mass` (#408), and mass-tree wildcard typing on
+`KinematicNodeState.trans` (#396).)*
 
 This document is the contributor primer for the typed quantity layer added by
 the type-system refactor (#101, Phases 0–11). It serves two audiences:
@@ -614,7 +617,12 @@ internals) and should not grow.
   on Act-5 phantom-wrapped types (#353); `<SelfRef>` / `<SelfPlanet>`
   wildcard discipline catalogued and linted as `TS.01` (#356);
   `SimBody.atmospheric_state` migrated to typed sibling (#380);
-  typed-quantity bypass constructors driven out of the gateway (#388).
+  typed-quantity bypass constructors driven out of the gateway (#388);
+  untyped construction discontinued across the public surface (#397);
+  round-trip property tests landed for every typed sibling (#398 / #410);
+  `Simulation::body_mass` returns the typed sibling (#408 / #409); and
+  `KinematicNodeState.trans` is now typed via the mass-tree wildcard
+  phantom (#396 / #417).
 
 - **Future work** (deferred trackers filed at Phase 11 close-out): [#150](https://github.com/simnaut/astrodyn/issues/150)
   (session types), [#151](https://github.com/simnaut/astrodyn/issues/151) (capability tokens), [#152](https://github.com/simnaut/astrodyn/issues/152) (branded simulation

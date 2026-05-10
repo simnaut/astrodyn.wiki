@@ -1,8 +1,8 @@
 # JEOD SIM Coverage Map
 
 > **Audit anchor**: this map reflects the astrodyn tree at commit
-> [`0f9213e`](https://github.com/simnaut/astrodyn/commit/0f9213e)
-> (2026-05-08) versus JEOD v5.4. Per-RUN verdicts were re-derived by
+> [`7619f2f`](https://github.com/simnaut/astrodyn/commit/7619f2f)
+> (2026-05-10) versus JEOD v5.4. Per-RUN verdicts were re-derived by
 > reading each JEOD SIM's `S_define`, `Modified_data/`,
 > `SET_test/RUN_*/input.py`, and comparing against the corresponding
 > astrodyn tier3 test source — not just by checking that a test name
@@ -226,7 +226,7 @@ Real gaps (the "not covered" + "partial — same physics, no JEOD CSV" rows) are
 
 ## How to keep this page current
 
-This page is a snapshot at commit `0f9213e`. When a new tier3 test lands or
+This page is a snapshot at commit `7619f2f`. When a new tier3 test lands or
 JEOD's verification suite is upgraded, re-run the four-domain investigation
 (see commit history for the methodology) and update verdicts row by row.
 Do not silently widen "fully covered" to absorb new RUNs that aren't

@@ -1,9 +1,9 @@
 # JEOD ↔ astrodyn Capability Matrix
 
 > **Audit anchor**: this matrix reflects the astrodyn tree at commit
-> [`0f9213e`](https://github.com/simnaut/astrodyn/commit/0f9213e)
-> (`[#389] Bevy parity trait + bridge; migrate gj/relative parity tests`,
-> 2026-05-08) versus JEOD v5.4. Each row's claim ("port exists at path X",
+> [`7619f2f`](https://github.com/simnaut/astrodyn/commit/7619f2f)
+> (`[#396] Type KinematicNodeState.trans via mass-tree wildcard phantom`,
+> 2026-05-10) versus JEOD v5.4. Each row's claim ("port exists at path X",
 > "tested by tier3_Y") is verifiable against that specific tree. When the
 > tree advances, regenerate or annotate; do not silently update. After
 > the workspace rebrand (#387) the `astrodyn` orchestration crate moved
@@ -18,7 +18,7 @@ verification, no Tier 3 trajectory cross-validation").
 
 This matrix is the consolidated view of three existing per-axis artifacts:
 
-- [JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md) — catalog of JEOD runtime invariants (~287 rows at `0f9213e`)
+- [JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md) — catalog of JEOD runtime invariants (287 rows across 19 sections at `7619f2f`)
 - [JEOD-Sim-Coverage](./JEOD-Sim-Coverage) — 70 production sims mapped to Tier 3 tests at per-RUN granularity
 - [Strategy](./Strategy) — phase history and architectural choices
 
@@ -45,11 +45,15 @@ RUNs at per-RUN granularity. Companion gap-list lives at
 **Row IDs**: `DOM.NN` where DOM ∈ {DYN, ENV, INT, UTL, EXP, VRF, DAT, BCH}.
 
 **Tier 3 references**: function names (e.g. `tier3_simulation_run3a_sh4x4`),
-not file names. After the #387 redistribution there are ~337 distinct test
-functions: 215 `tier3_*` in `crates/astrodyn_verif_jeod/tests/` plus 152
+not file names. After the #387 redistribution there are ~378 distinct test
+functions: 196 `tier3_*` in `crates/astrodyn_verif_jeod/tests/` plus 182
 runner ↔ Bevy parity siblings in `crates/astrodyn_verif_parity/tests/`
-(122 prefixed `tier3_bevy_*`, 30 prefixed `bevy_parity_*` for the
-infrastructure / lifecycle invariants introduced by #389).
+(141 prefixed `tier3_bevy_*`, 41 prefixed `bevy_parity_*` for the
+infrastructure / lifecycle invariants introduced by #389). The 9 wrappers
+added in [#414](https://github.com/simnaut/astrodyn/pull/414) and the
+deferred parity migrations in [#406](https://github.com/simnaut/astrodyn/pull/406)
+/ [#415](https://github.com/simnaut/astrodyn/pull/415) account for most
+of the parity-side growth since the previous anchor.
 
 ---
 
@@ -217,7 +221,7 @@ RUNs are also expanded.
 | VRF.dyncomp.08 | RUN_5B | Atmosphere drag, solar mean F10.7, elliptical | `tier3_bevy_run5b_atmosphere_mean`, `tier3_simulation_run5b_atmosphere_mean` | covered |
 | VRF.dyncomp.09 | RUN_5C | Atmosphere drag, solar maximum F10.7, elliptical | `tier3_bevy_run5c_atmosphere_max`, `tier3_simulation_run5c_atmosphere_max` | covered |
 | VRF.dyncomp.10 | RUN_6A | Drag + maneuver burn, baseline | `tier3_bevy_constant_density_drag_sixdof`, `tier3_simulation_run6a_const_density_drag` | derived |
-| VRF.dyncomp.11 | RUN_6B | Drag, scenario b | `tier3_bevy_drag_run6b`, `tier3_simulation_drag_run6b`, `tier3_simulation_drag_run6b_rotated`, `tier3_simulation_run6b_drag` | covered |
+| VRF.dyncomp.11 | RUN_6B | Drag, scenario b | `tier3_bevy_drag_run6b`, `tier3_simulation_drag_run6b`, `tier3_simulation_drag_run6b_rotated`, `tier3_simulation_run6b_drag`; Bevy parity wrapper reinstated by [#416](https://github.com/simnaut/astrodyn/pull/416) | covered |
 | VRF.dyncomp.12 | RUN_6C | Drag, scenario c | not covered | not covered |
 | VRF.dyncomp.13 | RUN_6D | Drag, scenario d | not covered | not covered |
 | VRF.dyncomp.14 | RUN_7A | 4×4 SH + 3rd body, no drag | `tier3_bevy_run7a_3rd_body_sixdof`, `tier3_simulation_run7a_sh4x4_3rd_body` | covered |

@@ -8,17 +8,17 @@ the repo is [JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/d
 
 Originally anchored at commit
 [`587e2e7`](https://github.com/simnaut/astrodyn/commit/587e2e7ee9a58ea49e14d223701032a19c8ac8d1)
-(April 2026). Re-anchored at [`0f9213e`](https://github.com/simnaut/astrodyn/commit/0f9213e)
-(May 2026) after the workspace rebrand to `astrodyn` (#387), the
-`AstrodynPlugin`/`AstrodynSet` rename (#392), and 90+ follow-up PRs
-that landed Section-B audit findings, frame-tree refactors,
-mass-tree attach/detach lifecycle, the body-action queue, end-to-end
-typed phantoms (`<P: Planet>`, `<V: Vehicle>`), and the runner ↔ Bevy
-parity bridge (#389).
+(April 2026). Re-anchored at
+[`7619f2f`](https://github.com/simnaut/astrodyn/commit/7619f2f) (May 2026)
+after the workspace rebrand to `astrodyn` (#387), the
+`AstrodynPlugin`/`AstrodynSet` rename (#392), the runner ↔ Bevy parity
+bridge (#389), the gateway-only physics dep enforcement (#390), and
+the typed-construction discipline at the public surface (#397). The
+matrix and gap list reflect that tree.
 
 - **[JEOD-Capability-Matrix](./JEOD-Capability-Matrix)** — master cross-reference of every JEOD v5.4 capability against its `astrodyn` counterpart. Rows cover the full set of JEOD models, verification SIMs (with per-RUN expansion), data files, and mission benchmarks. Every `tier3_*` test is listed in the row it covers.
 - **[JEOD-Sim-Coverage](./JEOD-Sim-Coverage)** — per-SIM, per-RUN coverage map for the full set of JEOD production SIMs. Each "covered" claim verified by reading both the JEOD `input.py` config and the corresponding `astrodyn_verif_jeod` tier3 test source. Distinguishes JEOD-CSV cross-validation from analytical-only coverage.
-- **[Audit-Findings](./Audit-Findings)** — prioritized gap list derived from the matrix, triaged into release-blockers, doc/discoverability, and accepted-divergence buckets. Many findings have closed since the original 587e2e7 anchor (Section-B typed-phantom work in #304/#306, joint-kinematics in #301, body-action lifecycle in #199, contact mechanics, audit §2.4 and §2.6 in #361/#362/#379, …); see the page itself for the current state.
+- **[Audit-Findings](./Audit-Findings)** — prioritized gap list derived from the matrix. The original audit's release-blockers triaged at 587e2e7 (10 items) and doc/discoverability bucket (4 items) have been worked down: B1.1, B1.2, B1.8, B1.9, and B2.3 are closed; the page lists the open items only.
 
 ## Architecture and contributor docs
 

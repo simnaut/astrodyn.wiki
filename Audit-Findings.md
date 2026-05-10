@@ -3,14 +3,12 @@
 > **Audit anchor**: this gap list was originally generated against commit
 > [`587e2e7`](https://github.com/simnaut/astrodyn/commit/587e2e7ee9a58ea49e14d223701032a19c8ac8d1)
 > (April 27, 2026) and refreshed against
-> [`0f9213e`](https://github.com/simnaut/astrodyn/commit/0f9213e) (May 8,
-> 2026). Closed findings are struck through inline with the closing PR
-> number; if the tree advances, regenerate from the matrix.
+> [`7619f2f`](https://github.com/simnaut/astrodyn/commit/7619f2f) (May 10,
+> 2026). When the tree advances, regenerate from the matrix.
 
 Prioritized gap list derived from [JEOD-Capability-Matrix](./JEOD-Capability-Matrix). Every
-non-`covered`, non-`derived`, non-`n/a` matrix row is reflected here. The
-matrix has 230 rows; 48 fall outside parity (20 partial + 28 not covered).
-This document sorts those 48 into three buckets:
+non-`covered`, non-`derived`, non-`n/a` matrix row is reflected here, sorted
+into three buckets:
 
 1. **Release blockers** — capabilities a downstream mission crate could
    reasonably reach for and find missing or numerically wrong.
@@ -22,36 +20,28 @@ This document sorts those 48 into three buckets:
 Each bucket-1 entry has a one-line "what's required to close" note that
 can be copy-pasted as a GitHub issue title.
 
+The original audit at 587e2e7 listed 10 release blockers and 4
+documentation blockers. Five of those have closed:
+
+- **B1.1 / B1.9** — frame-attached body integration and `SIM_ref_attach`
+  parity (Phase-5 `DB.13`–`DB.21`) closed by
+  [#309](https://github.com/simnaut/astrodyn/pull/309).
+- **B1.2** — dynamic body-action lifecycle (`SIM_removable_body_action`)
+  closed by [#311](https://github.com/simnaut/astrodyn/pull/311).
+- **B1.8** — `GroundFacet` contact geometry (`SIM_ground_contact`) closed
+  by [#261](https://github.com/simnaut/astrodyn/pull/261).
+- **B2.3** — per-integrator-group time-step coordination is documented in
+  the [Integration-Groups](./Integration-Groups) wiki page and the
+  `astrodyn_bevy::sets` rustdoc.
+
+The page below tracks only the items that remain open.
+
 ---
 
-## Bucket 1 — Release blockers (10 items)
+## Bucket 1 — Release blockers (6 open)
 
-Tracking issues [#198](https://github.com/simnaut/astrodyn/issues/198)–[#207](https://github.com/simnaut/astrodyn/issues/207). These should either be closed before tagging a release or have an explicit
+These should either be closed before tagging a release or have an explicit
 "accepted divergence with rationale" decision recorded.
-
-### ~~B1.1 — DYN.07 / DYN.18 / VRF.dyncomp.28: Frame-attached body (multi-body, non-trivial parent)~~ — closed by [#309](https://github.com/simnaut/astrodyn/pull/309) (tracking: [#198](https://github.com/simnaut/astrodyn/issues/198))
-
-**Gap**: Phase-5 deferred. JEOD allows a vehicle to be integrated in the
-state of a parent reference frame (not just inertial). JEOD invariants
-DB.13–DB.17, DB.21 are deferred. Affects scenarios like docked-spacecraft
-where the visiting vehicle's state is best expressed in the host's frame.
-
-**Close with**: implement frame-attachment integration path; port the
-SIM_dyncomp `RUN_attach_to_ref_frame` cross-validation.
-
-**Issue title**: *Implement frame-attached body integration (Phase 5
-DB.13–DB.21 deferred invariants)*
-
-### ~~B1.2 — DYN.10: Dynamic add/remove of body actions at runtime~~ — closed by [#311](https://github.com/simnaut/astrodyn/pull/311) (tracking: [#199](https://github.com/simnaut/astrodyn/issues/199))
-
-**Gap**: SIM_removable_body_action exercises lifecycle management (add a
-body action mid-sim, remove it later). astrodyn exposes a static action
-set per scenario.
-
-**Close with**: expose a Bevy `Commands`-based body-action insertion API
-and add a Tier 3 mid-sim action injection test.
-
-**Issue title**: *Support dynamic body-action lifecycle (SIM_removable_body_action parity)*
 
 ### B1.3 — UTL.07: LSODE integrator not ported (tracking: [#200](https://github.com/simnaut/astrodyn/issues/200))
 
@@ -68,9 +58,10 @@ recommend RKF45 with tight error tolerance for stiff cases.
 
 ### B1.4 — VRF.dyncomp.12 / VRF.dyncomp.13: SIM_dyncomp RUN_6C / RUN_6D drag-maneuver scenarios not covered (tracking: [#201](https://github.com/simnaut/astrodyn/issues/201))
 
-**Gap**: RUN_6A is derived; RUN_6B is covered; RUN_6C and RUN_6D have no
-direct cross-validation. These exercise drag + impulsive maneuver
-combinations.
+**Gap**: RUN_6A is derived; RUN_6B is covered (Bevy parity wrapper
+reinstated in [#416](https://github.com/simnaut/astrodyn/pull/416));
+RUN_6C and RUN_6D have no direct cross-validation. These exercise drag +
+impulsive maneuver combinations.
 
 **Close with**: regenerate JEOD reference CSVs for RUN_6C/RUN_6D and add
 two new `tier3_simulation_run6c/run6d` tests.
@@ -113,32 +104,6 @@ build `tier3_phobos_orbit` and `tier3_phobos_orbit_init`.
 
 **Issue title**: *Add Phobos mission scenarios (BCH.04, VRF.mars.02–03)*
 
-### ~~B1.8 — INT.12 / VRF.cn.02: SIM_ground_contact — `GroundFacet` geometry not ported~~ — closed by [#261](https://github.com/simnaut/astrodyn/pull/261) (tracking: [#205](https://github.com/simnaut/astrodyn/issues/205))
-
-**Gap**: Body-to-body contact (point/line) is fully covered with JEOD CSV
-cross-validation (5 `tier3_contact_*` tests over 8 RUNs). Ground contact
-is **not** covered: `tier3_contact_ground` exists but is `#[ignore]`d
-because it requires `GroundFacet` (sphere-vs-plane geometry coupled with
-central gravity), which is a separate geometry class not yet ported.
-
-**Close with**: implement `GroundFacet` in
-`crates/astrodyn_interactions/src/contact.rs` (sphere-vs-plane
-intersection + Earth central gravity), unmark the test, and verify
-trajectory match against `SIM_ground_contact/RUN_contact_ground` CSV.
-
-**Issue title**: *Implement GroundFacet contact geometry (SIM_ground_contact parity)*
-
-### ~~B1.9 — DYN.18 / VRF.ba.03: SIM_ref_attach not ported~~ — closed by [#309](https://github.com/simnaut/astrodyn/pull/309) (tracking: [#206](https://github.com/simnaut/astrodyn/issues/206))
-
-**Gap**: Attaching a vehicle to a non-inertial reference frame (not
-another body, but a frame). Different from B1.1 (body-to-body
-attachment). Used for rotating-frame analyses.
-
-**Close with**: same Phase-5 work as B1.1 but on the frame-tree side;
-likely a single PR can close B1.1 + B1.9.
-
-**Issue title**: *Implement reference-frame attachment (SIM_ref_attach parity)*
-
 ### B1.10 — ENV.20 / VRF.gv.02: SIM_csr_compare (CSR vs GGM gravity-model cross-check) not ported (tracking: [#207](https://github.com/simnaut/astrodyn/issues/207))
 
 **Gap**: JEOD verifies that switching between gravity coefficient sets
@@ -153,9 +118,9 @@ as the production default.
 
 ---
 
-## Bucket 2 — Documentation/discoverability blockers (4 items)
+## Bucket 2 — Documentation/discoverability blockers (3 open)
 
-Tracking issues [#208](https://github.com/simnaut/astrodyn/issues/208)–[#211](https://github.com/simnaut/astrodyn/issues/211). These capabilities exist in code but are not visible to a downstream user
+These capabilities exist in code but are not visible to a downstream user
 unless they read the source. A release that hides them is worse than one
 that doesn't ship them.
 
@@ -178,18 +143,6 @@ support it.
 
 **Close with**: add `tier3_sim_aero_thermal` exercising a heating/cooling
 cycle with drag-coefficient variation.
-
-### ~~B2.3 — UTL.10: Per-integrator-group time-step coordination is implicit~~ — closed by [Integration-Groups](./Integration-Groups) wiki page + `AstrodynSet` rustdoc (tracking: [#210](https://github.com/simnaut/astrodyn/issues/210))
-
-**Gap**: JEOD's `JeodIntegrationGroup` lets multiple bodies integrate
-together with a shared time step. In astrodyn this is implicit through
-Bevy's `FixedUpdate` schedule. Multi-body sims (Apollo, Earth-Moon) work,
-but the API surface was undocumented.
-
-**Closed by**: the [Integration-Groups](./Integration-Groups) wiki page is
-the strategic explainer; the `astrodyn_bevy::sets` module-level rustdoc is
-the code-level surface. The `JeodIntegrationGroup` invariants (`IN.32`,
-`IG.31`–`IG.33`, `DM.04`) are catalogued in `docs/JEOD_invariants.md`.
 
 ### B2.4 — UTL.19: Surface-model primitives beyond FlatPlate (tracking: [#211](https://github.com/simnaut/astrodyn/issues/211))
 
@@ -297,16 +250,16 @@ this?" answer is yes:
 
 ## Summary
 
-| Bucket | Total | Closed | Open | Action |
-|--------|-------|--------|------|--------|
-| 1 — Release blockers | 10 | 4 (B1.1, B1.2, B1.8, B1.9) | 6 | Close before release, or record explicit accepted-divergence decision |
-| 2 — Doc/discoverability | 4 | 1 (B2.3) | 3 | Close in docs/recipes layer |
-| 3 — Nice-to-have / accepted | 37 | 0 | 37 | No action needed; documented above for future reference |
-| **Total** | **51** | **5** | **46** | |
+| Bucket | Open items | Action |
+|--------|-----------:|--------|
+| 1 — Release blockers | 6 | Close before release, or record explicit accepted-divergence decision |
+| 2 — Doc/discoverability | 3 | Close in docs/recipes layer |
+| 3 — Nice-to-have / accepted | 35 | No action needed; documented above for future reference |
 
-Bucket 1 is the actionable list. Bucket 3 is the audit's record that
-we considered each gap and accepted it. Closure status as of `0f9213e`
-(May 8, 2026); see the strike-through entries above for closing PRs.
+Five originally bucket-1/bucket-2 items closed since the audit anchored at
+587e2e7: B1.1 / B1.9 (#309), B1.2 (#311), B1.8 (#261), B2.3 (Integration-Groups
+wiki page). Bucket 1 is the actionable list. Bucket 3 is the audit's
+record that we considered each gap and accepted it.
 
 ## Triage process for the next audit cycle
 

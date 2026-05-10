@@ -1184,9 +1184,14 @@ If our code already enforces a JEOD invariant but lacks a `// JEOD_INV` tag:
 
 ### Current state
 
-The catalog has 118 invariants across 10 sections (DB, MA, DM, GV, TM, RF, EP, AT, IN, FD).
-62 are tagged and enforced in source across 86 tag sites, 29 are deferred to Phase 5,
-and 25 are n/a for ECS architecture. The remaining 2 are not yet enforced.
+The catalog has 287 invariants across 19 sections (AT, BA, DB, DM, DS, EP, FD,
+GV, IG, IN, LV, MA, OE, PF, QT, RF, SM, TM, TS). 101 are `enforced`, 14 `partial`,
+49 `structural` (guaranteed by the type system or Bevy ECS), 26 `deferred`
+(typically to Phase-5 articulated-bodies work), and 97 `n/a` for the ECS
+architecture (rationale recorded inline). Source carries roughly 460 tag sites
+matching `// JEOD_INV: XX.YY`; the bidirectional CI test
+(`crates/astrodyn_bevy/tests/invariant_coverage.rs`) keeps the catalog and the
+tag sites consistent.
 
 ---
 
@@ -1640,15 +1645,32 @@ phases. Notable workstreams that have landed since:
   `VerificationCaseParityExt::run_and_assert_parity` +
   `SimulationBuilderBevyExt::populate_app` drive both `astrodyn_runner` and a
   Bevy `App` from one `VerificationCase`; `parity_coverage.rs` enforces
-  `tier3_topics ⊂ bevy_parity_topics ∪ KNOWN_PARITY_GAPS`.
-- **Typed gateway** ([#388](https://github.com/simnaut/astrodyn/issues/388)) —
-  drove typed-quantity bypass constructors out of the `astrodyn` gateway so
-  every mission-facing builder path is uniformly typed.
-- **NESC verification** ([#399](https://github.com/simnaut/astrodyn/issues/399),
-  [#400](https://github.com/simnaut/astrodyn/issues/400)), **single-dependency
-  audit** ([#390](https://github.com/simnaut/astrodyn/issues/390)), and
-  **crates.io publication prep** ([#401](https://github.com/simnaut/astrodyn/issues/401))
-  are in flight at time of writing.
+  `tier3_topics ⊂ bevy_parity_topics ∪ KNOWN_PARITY_GAPS`. Follow-on work
+  added 9 parity wrappers (#414) and migrated the deferred parity test set
+  to the recipe trait (#406, #415); the dyncomp_run6 wrapper was reinstated
+  (#416).
+- **Typed gateway** ([#388](https://github.com/simnaut/astrodyn/issues/388),
+  [#397](https://github.com/simnaut/astrodyn/issues/397)) — drove typed-quantity
+  bypass constructors out of the `astrodyn` gateway and discontinued untyped
+  construction across the public surface so every mission-facing builder path
+  is uniformly typed. Round-trip property tests now cover every typed sibling
+  ([#398](https://github.com/simnaut/astrodyn/issues/398) /
+  [#410](https://github.com/simnaut/astrodyn/issues/410)).
+- **Single-API-surface enforcement** ([#390](https://github.com/simnaut/astrodyn/issues/390)
+  / [#404](https://github.com/simnaut/astrodyn/issues/404)) — `astrodyn_runner`
+  and `astrodyn_bevy` declare `astrodyn` as their sole physics dep; the
+  `scripts/check_no_bypass_deps.sh` lint enforces the rule at CI time.
+- **Self-contained data assets** ([#144](https://github.com/simnaut/astrodyn/issues/144)
+  / [#403](https://github.com/simnaut/astrodyn/issues/403)) — gravity
+  coefficient binaries and DE/PCK ephemeris kernels are bundled into
+  `astrodyn_gravity` / `astrodyn_ephemeris` via `include_bytes!`, so a
+  fresh clone needs no external download to run any test tier. Spherical
+  harmonics recipes were promoted to the mission API as part of this work.
+- **Mass-tree wildcard typing** ([#396](https://github.com/simnaut/astrodyn/issues/396)
+  / [#417](https://github.com/simnaut/astrodyn/issues/417)),
+  **typed `Simulation::body_mass`** ([#408](https://github.com/simnaut/astrodyn/issues/408)
+  / [#409](https://github.com/simnaut/astrodyn/issues/409)) — the typed-quantity
+  surface continues to expand into runner internals.
 
 **Deferred items (tracked separately):**
 
