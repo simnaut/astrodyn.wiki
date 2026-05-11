@@ -307,12 +307,17 @@ flamegraphs.
 
 ## 8. Follow-on issues
 
-To be filed (cross-linked back here once they exist):
+Filed against the top-3 candidates by ROI / cost:
 
-- **C5** — Cache `Epoch` once per `update_ephemeris` instead of 3×.
-- **C1 + C2** — Flat-storage refactor for SH coefficients +
-  Gottlieb helpers.
-- **C3** — Hoist `vector3_transform` from gravity kernel to caller.
+- [**#464** (C5)](https://github.com/simnaut/astrodyn/issues/464) —
+  Cache `Epoch` once per `update_ephemeris` instead of 3×.
+  Estimated 3-5% step time, S cost, LOW risk.
+- [**#465** (C1 + C2)](https://github.com/simnaut/astrodyn/issues/465) —
+  Flat-storage refactor for SH coefficients + Gottlieb helpers.
+  Estimated 8-20% step time, M cost, LOW risk. Biggest single PR.
+- [**#466** (C3)](https://github.com/simnaut/astrodyn/issues/466) —
+  Hoist `vector3_transform` from gravity kernel to caller.
+  Estimated 2-4% step time, M cost (cross-crate API change), LOW risk.
 
 Each issue cites this page, names the verification gates, and lists
 the file:line loci.
