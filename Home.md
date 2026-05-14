@@ -18,7 +18,8 @@ matrix and gap list reflect that tree.
 
 - **[JEOD-Capability-Matrix](./JEOD-Capability-Matrix)** — master cross-reference of every JEOD v5.4 capability against its `astrodyn` counterpart. Rows cover the full set of JEOD models, verification SIMs (with per-RUN expansion), data files, and mission benchmarks. Every `tier3_*` test is listed in the row it covers.
 - **[JEOD-Sim-Coverage](./JEOD-Sim-Coverage)** — per-SIM, per-RUN coverage map for the full set of JEOD production SIMs. Each "covered" claim verified by reading both the JEOD `input.py` config and the corresponding `astrodyn_verif_jeod` tier3 test source. Distinguishes JEOD-CSV cross-validation from analytical-only coverage.
-- **[Audit-Findings](./Audit-Findings)** — prioritized gap list derived from the matrix. The original audit's release-blockers triaged at 587e2e7 (10 items) and doc/discoverability bucket (4 items) have been worked down: B1.1, B1.2, B1.8, B1.9, and B2.3 are closed; the page lists the open items only.
+- **[Audit-Findings](./Audit-Findings)** — prioritized gap list derived from the matrix (i.e. "what JEOD capabilities are still missing"). The original audit's release-blockers triaged at 587e2e7 (10 items) and doc/discoverability bucket (4 items) have been worked down: B1.1, B1.2, B1.8, B1.9, and B2.3 are closed; the page lists the open items only.
+- **[Audit-2026-05](./Audit-2026-05)** — comprehensive findings audit (May 2026, anchored at `47b8902`). Surveys architecture, type-system rigor, error handling, JEOD invariants, testing, performance, dependencies, and CI. 5 High + 12 Medium findings filed as sub-issues of [#487](https://github.com/simnaut/astrodyn/issues/487) under label [`audit-2026-05`](https://github.com/simnaut/astrodyn/labels/audit-2026-05). Includes risk register, strengths-worth-preserving inventory, and a 1.0-readiness roadmap.
 
 ## Architecture and contributor docs
 
