@@ -28,7 +28,8 @@ matrix and gap list reflect that tree.
 - **[Dependency-Graph](./Dependency-Graph)** — workspace dep graph (Mermaid + textual edge listing); production-path slice that published consumers see.
 - **[Integration-Groups](./Integration-Groups)** — how JEOD's `JeodIntegrationGroup` maps onto Bevy's `FixedUpdate` schedule; multi-stage integrators, multi-body sims, and the escape hatch for separate groups.
 - **[Frame-Tree-ECS-Native](./Frame-Tree-ECS-Native)** — frame-tree refactor design + landed-PR record (#198/#206/#263/#280/#299/#308/#312/#314/#319/#350/#357/#358/#363/#381). Useful as the historical execution log; the runtime model is summarized in Strategy.
-- **[Tier3-Regeneration](./Tier3-Regeneration)** — regenerating Tier 3 reference CSVs in Docker.
+- **[Tier3-Regeneration](./Tier3-Regeneration)** — regenerating Tier 3 reference CSVs in Docker. Includes the `cargo xtask regenerate-tier3` wrapper, the explicit `docker run` invocation, troubleshooting, and the CSV column layout.
+- **[JEOD-Source-Data](./JEOD-Source-Data)** — navigating the upstream JEOD source tree and what numerical test vectors are extractable. Catalogs the per-crate `extract_*` binaries and the parsability tiers of JEOD's `Modified_data` Python files.
 - **[Numerical-Differences](./Numerical-Differences)** — catalogued irreducible differences between astrodyn and JEOD outputs, with rationale.
 - **[Earth-Lighting-Validation](./Earth-Lighting-Validation)** — shadow-geometry validation notes for the earth_lighting model.
 - **[Variable-Server](./Variable-Server)** — design-only spec for a future Bevy-native variable server (`bevy_var_server`). Not implemented; preserved as the contract a future implementation should hold itself to.

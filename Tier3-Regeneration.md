@@ -27,8 +27,61 @@ mounts the regeneration script read-only, and runs the container.
 Output CSVs land in
 `crates/astrodyn_verif_jeod/test_data/{sim_label}_{run}.csv`.
 
-For the explicit Docker invocation (e.g. CI or environments without
-cargo) the equivalent is in `CLAUDE.md` "Generating Tier 3 Reference Data".
+## Explicit Docker invocation
+
+For environments without `cargo` (or for explicit reference), the
+equivalent of `cargo xtask regenerate-tier3` is:
+
+```bash
+# Build container (context is parent dir so trick/ and jeod/ are accessible)
+docker build -f trick/Dockerfile -t jeod-trick ..
+
+# Generate reference CSVs into test_data/ (incremental — skips existing outputs)
+mkdir -p crates/astrodyn_verif_jeod/test_data
+docker run --rm \
+  -v "$(pwd)/crates/astrodyn_verif_jeod/test_data:/output" \
+  -v "$(pwd)/trick/generate_references.sh:/generate_references.sh:ro" \
+  jeod-trick
+
+# Force regenerate all data (ignores existing outputs)
+docker run --rm -e FORCE=1 \
+  -v "$(pwd)/crates/astrodyn_verif_jeod/test_data:/output" \
+  -v "$(pwd)/trick/generate_references.sh:/generate_references.sh:ro" \
+  jeod-trick
+```
+
+The container runs sims from the SIM root directory (not from
+`SET_test/RUN_*/`) because JEOD's `input.py` files use paths like
+`SET_test/common_input.py` and `Log_data/log_suite.py` relative to the
+SIM root. Running from the wrong directory produces no data output —
+this is the first thing to verify when a new sim returns empty CSVs.
+
+## Reference-CSV column layout
+
+`log_state_ASCII.csv` is the canonical Tier 3 output format. Columns
+are interleaved per body in the order: position, velocity, rotation
+matrix, quaternion, angular velocity. The first body's columns are:
+
+- Column 0: `sys.exec.out.time {s}`
+- Columns 1, 8, 15: `composite_body.state.trans.position[0,1,2] {m}`
+- Columns 2, 9, 16: `composite_body.state.trans.velocity[0,1,2] {m/s}`
+
+(rotation-matrix, quaternion, and angular-velocity columns interleave
+between these in fixed offsets — see `crates/astrodyn_verif_jeod_fixtures/src/tier3_csv.rs` for the parser).
+
+CSV and `.bsp` test data files are committed to the repository. Only
+binary `.trk` files (Trick's native log format) are gitignored. Tests
+assert (panic) when required data is absent — they never skip
+gracefully. The assert message includes the exact command to obtain
+the data.
+
+**Trick DRAscii silently drops unregistered variables**: when adding
+new ASCII logging snippets to `generate_references.sh`, variable names
+must match the S_define's object names exactly. If a variable doesn't
+exist in the sim, Trick silently omits it from the CSV — producing
+fewer columns than expected with no error message. Always verify the
+S_define (e.g., `SIM_2A_SHADOW_CALC` uses `radiation_simple`, not
+`radiation`).
 
 ## Prerequisites
 
@@ -141,8 +194,8 @@ it for the reproducibility guarantee.
 
 ## See also
 
-- `CLAUDE.md` "Generating Tier 3 Reference Data (Docker)" — the explicit
-  Docker invocation for environments without cargo.
+- `CLAUDE.md` "Generating Tier 3 Reference Data" — quick-start pointer
+  back here.
 - `trick/Dockerfile` — image definition.
 - `trick/generate_references.sh` — sim list + parallelism logic.
 - `trick/entrypoint.sh` — wrapper that prints usage when the script
