@@ -76,48 +76,48 @@ enums where the model set is fixed (gravity, atmosphere).
 ## Bevy components
 
 Component wrappers live in `crates/astrodyn_bevy/src/components/` (split across
-`state.rs`, `gravity.rs`, `frame_tree.rs`, `mass_tree.rs`, …). Each wraps an
-`astrodyn` type with `#[derive(Component)]` and a `C` suffix. Most are now also
-parameterized by a planet phantom (e.g. `TranslationalStateC<P: Planet>`) so the
-compiler refuses to mix bodies integrated in different planet-inertial frames:
+`state.rs`, `gravity.rs`, `mass_tree.rs`, `frame_tree.rs`, `integration.rs`, …).
+Each wraps a *typed* `astrodyn` quantity with `#[derive(Component)]` and a `C`
+suffix. The frame/planet phantom rides **inside** the wrapped typed sibling, so
+the compiler refuses to mix bodies integrated in different planet-inertial
+frames:
 
 ```rust
 // ── crates/astrodyn_bevy/src/components/state.rs ────────────────────
 
 #[derive(Component, Deref, DerefMut)]
-pub struct TranslationalStateC<P: Planet>(pub TranslationalState, PhantomData<P>);
+pub struct TranslationalStateC<P: Planet>(pub TranslationalStateTyped<PlanetInertial<P>>);
 
 #[derive(Component, Deref, DerefMut)]
-pub struct RotationalStateC(pub RotationalState);
+pub struct RotationalStateC(pub RotationalStateTyped<SelfRef>);
 
 #[derive(Component, Deref, DerefMut)]
-pub struct MassPropertiesC(pub MassProperties);
+pub struct MassPropertiesC(pub MassPropertiesTyped<SelfRef>);
 
 #[derive(Component, Deref, DerefMut)]
-pub struct DynamicsConfigC(pub DynamicsConfig);
+pub struct GravityAccelerationC(pub GravityAccelerationTyped<RootInertial>);
 
 #[derive(Component, Deref, DerefMut)]
-pub struct GravityControlsC(pub GravityControls<Entity>);
+pub struct TotalForceC(pub TotalForceTyped<SelfRef, RootInertial>);
+
+#[derive(Component, Deref, DerefMut)]
+pub struct DynamicsConfigC(pub DynamicsConfig);            // config, not a typed quantity
+
+#[derive(Component, Deref, DerefMut)]
+pub struct GravityControlsC(pub GravityControls<Entity>);  // per-source links by Entity
 // ... etc.
 ```
 
-Entities are spawned with individual components (no bundle struct):
+Per-body integrator selection and multistep state are themselves components:
+`IntegratorTypeC(astrodyn::IntegratorType)` picks the method (RK4, RKF45,
+Gauss-Jackson, ABM4, LSODE), and `GaussJacksonStateC` / `LsodeStateC` carry the
+persistent multistep state across ticks.
 
-```rust
-commands.spawn((
-    TranslationalStateC(state),
-    RotationalStateC(rot),
-    MassPropertiesC(mass),
-    DynamicsConfigC(config),
-    GravityControlsC(controls),
-    GravityAccelerationC(GravityAcceleration::default()),
-    TotalForceC(TotalForce::default()),
-    FrameDerivativesC(FrameDerivatives::default()),
-));
-```
-
-The plain-Rust-struct-first, wrap-as-component-second boundary is the
-"core vs. Bevy split" described in
+Vehicle bodies are typically spawned through `astrodyn::VehicleConfig`'s
+`spawn_bevy` extension, which inserts the right `*C` components for the chosen
+DOF and integrator; planet / gravity-source entities use the `#[derive(Bundle)]`
+helpers `PlanetBundle<P>` and `SunBundle`. The typed-quantity-first,
+wrap-as-component-second boundary is the "core vs. Bevy split" described in
 [Strategy §3.1](./Strategy#31-core-vs-bevy-split).
 
 ## Execution schedule
@@ -190,70 +190,59 @@ app.configure_sets(FixedUpdate, (
 
 ### Multi-stage integration
 
-JEOD uses multi-stage integrators (e.g., RK4 has 4 stages per timestep, each
-requiring a fresh force evaluation). This is handled with a resource tracking
-stage state:
+JEOD uses multi-stage integrators (RK4 has 4 sub-steps per timestep, each
+requiring a fresh force evaluation; Gauss-Jackson and LSODE are multi-step). In
+the adapter:
 
-```rust
-#[derive(Resource)]
-pub struct IntegrationState {
-    pub method: IntegrationMethod,
-    pub current_stage: usize,
-    pub total_stages: usize,
-    pub dt: f64,
-}
+- the integrator is selected per body by the
+  `IntegratorTypeC(astrodyn::IntegratorType)` component;
+- the timestep is the bit-exact `IntegrationDtR(f64)` resource — the single
+  source of `dt` for the whole pipeline;
+- multistep methods keep their persistent state in `GaussJacksonStateC` /
+  `LsodeStateC` components across ticks.
 
-pub enum IntegrationMethod {
-    Rk4,                    // 4 stages, fixed step
-    Rkf45 { tol: f64 },    // adaptive step
-    GaussJackson { order: usize },  // multi-step
-}
-```
-
-The `integration_system` runs the full multi-stage loop internally: for each
-stage it re-evaluates forces, computes derivatives, and advances the stage. This
-keeps the multi-stage logic contained rather than spreading it across the
-schedule.
+`integration_system` runs the full multi-stage loop internally — for each
+sub-step it re-evaluates gravity and forces, computes derivatives, and advances
+the stage — so the multi-stage logic stays inside one system rather than
+spreading across the schedule.
 
 ### Key system signatures
 
-Bevy systems are thin wrappers that query components and delegate to `astrodyn`
-functions. This keeps the physics testable without Bevy.
+Bevy systems are thin wrappers: each is generic over the planet phantom
+`<P: Planet>`, queries the `*C` components, and delegates to a **gateway**
+`astrodyn::*` function — never to an `astrodyn_*` physics crate directly (the
+three-layer rule). `gravity_computation_system` builds a per-body input iterator
+plus a source resolver and hands both to `astrodyn::run_gravity_stage`;
+`integration_system` routes 6-DOF/3-DOF integration through
+`astrodyn::integrate_body` (and `integrate_body_coupled` for kinematic chains).
+
+A simplified `integration_system` — incidental frame-origin plumbing and the
+detached-subtree / kinematic-child filters are elided; see
+`crates/astrodyn_bevy/src/systems/integration.rs` for the full signature:
 
 ```rust
-// ── crates/astrodyn_bevy/src/systems/ ──────────────────────────
-
-fn gravity_computation_system(
-    mut bodies: Query<(&TranslationalState, &BevyGravityControls, &mut GravityAcceleration)>,
-    sources: Query<(&GravitySource, &RefFrameState), With<Planet>>,
-) {
-    for (state, controls, mut accel) in &mut bodies {
-        // Delegate to pure function from astrodyn_gravity
-        *accel = astrodyn_gravity::compute_all_gravity(
-            state.position, controls, |entity| sources.get(entity),
-        );
-    }
-}
-
-// ── crates/astrodyn_bevy/src/systems/ ──────────────────────────
-
-fn integration_system(
+pub fn integration_system<P: Planet>(
+    // frame-origin / root-frame plumbing …
     mut bodies: Query<(
-        &TotalForce, &MassProperties, &DynamicsConfig,
-        &mut TranslationalState, &mut RotationalState,
-        &mut FrameDerivatives,
+        Entity,
+        &DynamicsConfigC,
+        &mut TranslationalStateC<P>,
+        Option<&mut RotationalStateC>,
+        Option<&MassPropertiesC>,
+        &GravityControlsC,
+        &mut TotalForceC,
+        Option<&IntegratorTypeC>,
+        // … persistent multistep state (Gauss-Jackson / LSODE) …
     )>,
-    integ_state: Res<IntegrationState>,
+    dt: Res<IntegrationDtR>,
 ) {
-    for (force, mass, config, mut trans, mut rot, mut derivs) in &mut bodies {
-        // Delegate to pure function from astrodyn_dynamics
-        astrodyn_dynamics::integrate_step(
-            &force, mass, config, &mut trans, &mut rot, &mut derivs,
-            integ_state.method, integ_state.dt,
-        );
-    }
+    // For each body: re-evaluate forces per RK sub-step, then
+    // `astrodyn::integrate_body(…)` routes the method and DOF.
 }
 ```
+
+The system owns no algorithm — only the ECS plumbing around the gateway call —
+which keeps the physics testable without standing up a Bevy `App`.
 
 ## Plugin composition
 
