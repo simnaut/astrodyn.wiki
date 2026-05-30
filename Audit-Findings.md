@@ -24,7 +24,7 @@ The original audit at 587e2e7 listed 10 release blockers and 4
 documentation blockers. Five of those have closed:
 
 - **B1.1 / B1.9** — frame-attached body integration and `SIM_ref_attach`
-  parity (Phase-5 `DB.13`–`DB.21`) closed by
+  parity (`DB.13`–`DB.21`) closed by
   [#309](https://github.com/simnaut/astrodyn/pull/309).
 - **B1.2** — dynamic body-action lifecycle (`SIM_removable_body_action`)
   closed by [#311](https://github.com/simnaut/astrodyn/pull/311).
@@ -161,7 +161,7 @@ non-flat geometry will write their own.
 These are gaps where the cost of closing exceeds the value. Each is paired
 with a one-line rationale for accepting the divergence.
 
-### Phase-5 deferred invariants (visible structurally, not at runtime)
+### Deferred invariants (visible structurally, not at runtime)
 
 - **DYN.01 / DYN.08 / DYN.12 / DYN.17 / DYN.27** — three-frame model
   (structure / composite_body / core_body) is partially modeled. The

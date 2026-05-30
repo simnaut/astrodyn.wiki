@@ -23,7 +23,7 @@ matrix and gap list reflect that tree.
 
 ## Architecture and contributor docs
 
-- **[Strategy](./Strategy)** — architecture, three-layer structure (`astrodyn_*` physics, `astrodyn` gateway, `astrodyn_bevy` ECS adapter), and phase history (Phases 1–8 + Type-System refactor).
+- **[Strategy](./Strategy)** — architecture, three-layer structure (`astrodyn_*` physics, `astrodyn` gateway, `astrodyn_bevy` ECS adapter), and project history.
 - **[Type-System](./Type-System)** — phantom-tag pattern primer; how to read compile-time physics errors, add a new frame/scale/quantity, escape hatches.
 - **[Dependency-Graph](./Dependency-Graph)** — workspace dep graph (Mermaid + textual edge listing); production-path slice that published consumers see.
 - **[Integration-Groups](./Integration-Groups)** — how JEOD's `JeodIntegrationGroup` maps onto Bevy's `FixedUpdate` schedule; multi-stage integrators, multi-body sims, and the escape hatch for separate groups.

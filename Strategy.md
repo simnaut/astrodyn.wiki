@@ -23,9 +23,8 @@ reaches back into.
 - [6. Verification Strategy](#6-verification-strategy)
 - [6b. JEOD Invariant Tracking](#6b-jeod-invariant-tracking)
 - [7. JEOD Data Ingestion](#7-jeod-data-ingestion)
-- [8. Implementation Phases](#8-implementation-phases)
-- [9. Key Architectural Decisions](#9-key-architectural-decisions)
-- [10. Risks and Mitigations](#10-risks-and-mitigations)
+- [8. Key Architectural Decisions](#8-key-architectural-decisions)
+- [9. Risks and Mitigations](#9-risks-and-mitigations)
 
 ---
 
@@ -841,10 +840,10 @@ astrodyn_frames  astrodyn_ephemeris    astrodyn_planet
    astrodyn + bevy)                            test harness; Tier 3 + offline)
 ```
 
-`astrodyn_quantities` (added in [#101](https://github.com/simnaut/astrodyn/issues/101) Phase 0) sits at the bottom of the DAG. Every
+`astrodyn_quantities` (added in [#101](https://github.com/simnaut/astrodyn/issues/101)) sits at the bottom of the DAG. Every
 other `astrodyn_*` crate depends on it for typed quantities, phantom frame/time-scale
-tags, and the `F64Ext` facade. See §8 "Phase 8: Type-System Refactor" and
-[Type-System](./Type-System) for the architecture and rationale.
+tags, and the `F64Ext` facade. See [Type-System](./Type-System) for the
+architecture and rationale.
 
 ### Three-Layer Architecture
 
@@ -1103,12 +1102,12 @@ Bevy-side `SimContext` impl — see issue
 
 | Sim | Run | Duration | Gravity | Validates |
 |-----|-----|----------|---------|-----------|
-| SIM_dyncomp | RUN_2 | 28800s | Spherical | Phase 1: point-mass dynamics |
-| SIM_dyncomp | RUN_7A | 28800s | 4x4 harmonics | Phase 2: spherical harmonics |
+| SIM_dyncomp | RUN_2 | 28800s | Spherical | Point-mass dynamics |
+| SIM_dyncomp | RUN_7A | 28800s | 4x4 harmonics | Spherical harmonics |
 | SIM_orbinit | RUN_0001 | instant | — | Orbital element initialization |
-| SIM_Euler | RUN_inc | 86400s | GGM05C | Phase 3: Euler angles |
+| SIM_Euler | RUN_inc | 86400s | GGM05C | Euler angles |
 | SIM_integ_test | RUN_rk4 | 28800s | — | Integrator accuracy |
-| SIM_Earth_Moon | RUN_clem | days | multi-body | Phase 5: Earth-Moon dynamics |
+| SIM_Earth_Moon | RUN_clem | days | multi-body | Earth-Moon dynamics |
 
 ### Tier 4: Regression Suite
 
@@ -1205,7 +1204,7 @@ If our code already enforces a JEOD invariant but lacks a `// JEOD_INV` tag:
 The catalog has 287 invariants across 19 sections (AT, BA, DB, DM, DS, EP, FD,
 GV, IG, IN, LV, MA, OE, PF, QT, RF, SM, TM, TS). 101 are `enforced`, 14 `partial`,
 49 `structural` (guaranteed by the type system or Bevy ECS), 26 `deferred`
-(typically to Phase-5 articulated-bodies work), and 97 `n/a` for the ECS
+(typically to articulated-bodies work), and 97 `n/a` for the ECS
 architecture (rationale recorded inline). Source carries roughly 460 tag sites
 matching `// JEOD_INV: XX.YY`; the bidirectional CI test
 (`crates/astrodyn_bevy/tests/invariant_coverage.rs`) keeps the catalog and the
@@ -1366,348 +1365,7 @@ pub fn euler_test_cases() -> Vec<EulerTestCase>;
 
 ---
 
-## 8. Implementation Phases
-
-### Phase 1: Foundation
-
-**Goal:** A dot orbiting a point mass in Bevy's `FixedUpdate`.
-
-**Core crates:** `astrodyn_math`, `astrodyn_dynamics` (minimal), `astrodyn_gravity` (point mass only),
-`astrodyn_frames` (minimal)
-
-**Bevy glue:** `astrodyn_bevy` (`crates/astrodyn_bevy/`)
-
-**Deliver:**
-- `DVec3`/`DQuat`/`DMat3` math operations (using `glam` f64 types)
-- Orbital element ↔ Cartesian conversions with Kepler equation solver
-- `TranslationalState`, `MassProperties`, `TotalForce` types (core) + components (Bevy)
-- RK4 integrator as pure function + Bevy integration system
-- Point-mass gravity computation + Bevy gravity system
-- Minimal reference frame hierarchy (inertial root + one body frame)
-- `OrbitalElements` derived state
-- `batch_propagation.rs` example using `astrodyn_*` crates with no Bevy
-
-**Verify with:**
-- Kepler orbit conserves energy and angular momentum to machine precision
-- Orbital period matches analytical `T = 2*pi*sqrt(a^3/mu)`
-- Orbital elements round-trip test
-
-### Phase 2: Realistic Environment
-
-**Goal:** J2+ spherical harmonics gravity, time system, basic ephemeris.
-
-**Core crates:** `astrodyn_gravity` (spherical harmonics), `astrodyn_time`, `astrodyn_ephemeris`,
-`astrodyn_planet`, `astrodyn_verif_jeod`
-
-**Bevy glue:** `astrodyn_bevy` (`crates/astrodyn_bevy/`)
-
-**Deliver:**
-- Full spherical harmonics gravity engine (port of `spherical_harmonics_calc_nonspherical.cc`)
-- Earth GGM05C, Moon GRAIL150 coefficient data
-- TAI, UTC, UT1, TDB, TT time scales with converters
-- Leap second table (from JEOD data)
-- DE421 binary ephemeris reader
-- Planet position updates from ephemeris
-- Earth, Moon, Sun planet presets with shapes and gravity
-
-**Verify with:**
-- Tier 2 gravity tests: 40 test vectors from `verif_out.txt`
-- LEO + J2 nodal regression rate matches analytical prediction
-- Time conversion tests against known epochs
-
-### Phase 3: Full Dynamics
-
-**Goal:** 6-DOF dynamics with rotational state and multi-body attachment.
-
-**Core crates:** `astrodyn_dynamics` (full), `astrodyn_frames` (full), `astrodyn_math` (derived states)
-
-**Bevy glue:** `astrodyn_bevy` (`crates/astrodyn_bevy/`)
-
-**Deliver:**
-- Rotational integration (Lie group technique for quaternion propagation)
-- Force and torque collection system
-- Mass tree with composite property updates on attach/detach
-- Full reference frame propagation (structure → composite → core body)
-- Body initialization actions (orbital elements, LVLH, NED)
-- Euler angles, LVLH, NED, planet-fixed derived states
-
-**Verify with:**
-- Tier 2 ISS reference state tests
-- Tier 2 Euler angle decomposition tests (6 vectors from `euler_derived_state_ut.cc`)
-- Tier 3 cross-validation against JEOD's `SIM_dyncomp` (6-DOF attitude: 4.21e-8 rad/8h)
-
-### Phase 3a: Cross-Validation Closure
-
-**Goal:** Tier 2/3 cross-validation for every Phase 3 capability. No new physics.
-
-**Deliver:**
-- Wire planet-fixed frame into gravity pipeline (fix 15–29 m RNP residual)
-- Cross-validate structure/core_body frame propagation against existing CSV data
-- Docker sims: SIM_OrbElem, SIM_LVLH, SIM_NED, SIM_SolarBeta, SIM_Euler, SIM_orbinit
-- Trajectory-level validation of orbital elements, LVLH, geodetic, NED, solar beta, Euler angles
-- Bevy system integration test (wiring parity)
-
-**Verify with:**
-- Tier 3 spherical harmonics with correct RNP (target < 5 m, down from 15.6 m)
-- Tier 3 frame propagation (structure/core match JEOD CSV)
-- Tier 3 derived states (each validated against its own JEOD sim)
-- Tier 2 body initialization (ISS reference state < 1 m)
-
-### Phase 4: Interactions
-
-**Goal:** Aerodynamic drag, radiation pressure, gravity gradient torque.
-
-**Core crates:** `astrodyn_atmosphere`, `astrodyn_interactions`
-
-**Bevy glue:** `astrodyn_bevy` (`crates/astrodyn_bevy/`)
-
-**Deliver:**
-- MET atmosphere model (density/temperature/pressure tables)
-- Aerodynamic drag system (ballistic coefficient and flat-plate models)
-- Solar radiation pressure system
-- Gravity gradient torque system
-- Solar beta angle derived state
-
-**Verify with:**
-- Tier 1: LEO with drag orbital decay rate matches expected behavior
-- Tier 1: SRP magnitude matches analytical `P = L_sun / (4*pi*r^2*c)`
-- Tier 1: Gravity torque on known inertia tensor matches analytical gradient torque
-- Tier 2: MET atmosphere density at 400 km matches JEOD tables to < 5%
-- Tier 3: Gravity torque trajectory (RUN_9A/9B) attitude < 0.01 rad/8h
-- Tier 3: Drag trajectory (SIM_dyncomp with drag) position < 100 m/24h
-- Tier 3: SRP trajectory position < 10 m/24h
-- Tier 3: Eclipse entry/exit times match JEOD to < 10 s
-
-### Phase 5: High-Fidelity Parity
-
-**Goal:** Feature parity with JEOD's verified capabilities.
-
-**Crates:** All — advanced features added to existing crates
-
-**Deliver:**
-- Advanced integrators: Gauss-Jackson, LSODE, RKF45 (adaptive step)
-- Solid body tides in gravity model
-- Full RNP model for Earth rotation (precession, nutation, polar motion)
-- SPICE integration (via FFI to cspice, or native Rust reader)
-- Contact dynamics
-- Full regression suite against JEOD (Tier 4)
-- Multi-body scenarios: Apollo trans-lunar, Earth-Moon, Mars
-
-**Verify with (Tier 3 required for each new physics):**
-- Tier 3 LEO 24h high-fidelity gravity (GGM05C deg 20 + polar motion) < 10 m
-- Tier 3 LEO with drag (MET + ballistic drag) < 100 m/24h
-- Tier 3 Earth-Moon multi-body (Sun/Moon differential accel) < 100 m/7d
-- Tier 3 Mars orbit (MRO110B2 gravity) < 100 m/7d
-- Tier 3 Gauss-Jackson trajectory < 1 m/24h
-- Tier 3 RKF45 trajectory < 10 m/24h with adaptive stepping
-- Tier 3 polar motion: Earth-fixed frame < 0.1 arcsecond/24h
-- Tier 3 solid tides: ON vs OFF position delta matches JEOD delta to < 10%
-- Tier 4 automated regression suite with error budget tracking
-
-### Phase 6: Comprehensive JEOD Parity Validation
-
-**Goal:** Full-breadth cross-validation against every major JEOD verification
-sim category. No new physics — validates Phase 5 capabilities across broader
-parameter spaces, edge cases, and specialized scenarios.
-
-**Crates:** All — new reference data (Docker) and Tier 3 tests added.
-
-**Deliver:**
-- 9 new reference-data sims generated via the Docker pipeline: SIM_Relative,
-  SIM_Planetary, SIM_LIGHT_CIR, SIM_5_all_inclusive, SIM_MET,
-  SIM_7_time_reversal, SIM_orb_elem, SIM_mercury, SIM_LvlhRelative (derived-
-  state edge-case data was reused from Phase 4b)
-- Full `tier3_simulation_*` and `tier3_bevy_*` coverage for each category
-  (69/69 simulation/Bevy pairs, 100%)
-- Feature-parity audit: 15/17 `astrodyn` public functions have a Bevy system
-  counterpart; the 2 by-design exceptions are
-  `compute_relative_state`/`compute_lvlh_relative_state` (on-demand utilities,
-  not per-entity systems — covered in parity tests) and `integrate_body_coupled`
-  (future-only coupled SRP thermal path)
-
-**Verify with (Tier 3):**
-- Earth-Moon multi-body: 0.93 m over 7 days (< 1 m target)
-- Mars orbit: 3.8 m over 3 hours (< 100 m target)
-- Relative dynamics: 8.0e-14 m over 100 s (< 1e-6 m target)
-- Planetary derived states (LEO/GEO/polar): 1.0 m over 24 h
-- Earth lighting: 1e-10 shadow geometry match across 10 geometries
-- Time scales: TAI/TT/TDB < 2e-6 s, GMST < 1e-4 s over 2 h
-- MET atmosphere: machine precision after TJT epoch fix
-- Comprehensive orbital elements: 7 orbit families to < 1e-6 per element
-- Mercury GR perihelion: 42.97 arcsec/century (~0.02% vs JEOD's ~43)
-- LVLH-relative: 2.1e-14 m (< 1e-6 m target)
-
-### Phase 7: Polish, Examples, and Hardening
-
-**Goal:** Close remaining open issues, harden the test suite, and document
-irreducible numerical differences vs JEOD. No new physics beyond one small
-function port that surfaced during the audit.
-
-**Crates:** Docs (`docs/`), tests (`crates/*/tests/`, `tests/`), and a new
-`astrodyn_dynamics::init_from_time_periapsis` function matching JEOD's
-`dyn_body_init_orbit.cc:295`.
-
-**Deliver:**
-- [Numerical-Differences](./Numerical-Differences): five catalogued irreducible differences
-  (GCC vs LLVM FP, DE421 Anise vs cspice, SRP thermal residual, host libm on
-  drag velocity schedule, geodetic longitude at poles)
-- [Earth-Lighting-Validation](./Earth-Lighting-Validation): Tier 3 gap rationale and enumeration of
-  the 11 `tier3_bevy_earth_lighting_*` static-geometry tests (no propagating
-  JEOD sim ships in JEOD 5.4, so full trajectory cross-validation is not
-  possible upstream)
-- Test-suite audit: 41 fixes across 30 files; hardcoded planet constants
-  (`mu`, `R_earth`, rotation rate, shadow radius) replaced with
-  `astrodyn::{EARTH, SUN, MOON}` presets; inline orbit-init math replaced
-  with the new `init_from_time_periapsis` port
-- Showcase examples kept with the runner harness they exercise: `apollo.rs`,
-  `batch_propagation.rs`, `leo_drag.rs` under `crates/astrodyn_runner/examples/`;
-  the longer `earth_moon.rs` / `mars_orbit.rs` cross-validation examples
-  under `crates/astrodyn_verif_jeod/examples/`. Bevy mission examples
-  (`kepler_orbit.rs`, `typed_mission.rs`) live under
-  `crates/astrodyn_bevy/examples/`.
-
-**Verify with:**
-- `cargo nextest run --workspace`: all tests pass (including the slow
-  `earth_moon` run on main-push CI)
-- `cargo clippy --workspace --tests -- -D warnings`: clean
-- Phase 7 exit-gate issues closed: #6, [#49](https://github.com/simnaut/astrodyn/issues/49), [#50](https://github.com/simnaut/astrodyn/issues/50), [#60](https://github.com/simnaut/astrodyn/issues/60) (#13 already closed);
-  DynManager multi-integrable-object work split into [#114](https://github.com/simnaut/astrodyn/issues/114) as follow-up
-
-### Phase 8: Type-System Refactor (#101)
-
-**Goal:** Shift correctness guarantees from runtime/documentation into the type
-system. Mission-crate code never sees `DVec3`, `PhantomData`, or
-`uom::si::f64::Length::new::<kilometer>` — it composes typed building blocks and
-gets compiler errors in physics language when conventions are violated.
-
-**Context:** The original Phase 1–7 plan closed in April 2026. Phase 8 is the
-type-system refactor (issue [#101](https://github.com/simnaut/astrodyn/issues/101)), planned and shipped April 2026 across 12
-sub-issues [#102](https://github.com/simnaut/astrodyn/issues/102)–[#113](https://github.com/simnaut/astrodyn/issues/113). It is additive to the original plan: physics is unchanged
-(Tier 3 baselines frozen at Phase 0 and held to within `1e-12 · magnitude`
-through every refactor-only phase).
-
-**Architectural outcome — three-layer facade:**
-
-```
-┌──────────────────────────────────────────────────────────┐
-│ Facade  (astrodyn_bevy::prelude, astrodyn::recipes)          │
-│   F64Ext: 400.0.km(), 51.6.deg(), 420_000.0.kg()         │
-│   Concrete Component wrappers (no visible generics)      │
-│   Custom #[diagnostic::on_unimplemented] messages        │
-├──────────────────────────────────────────────────────────┤
-│ Typed astrodyn_* siblings                                     │
-│   Position<F: Frame>, SecondsSince<S: TimeScale>,        │
-│   Quat<L, T>, NormalizedQuat, FrameTransform<From, To>   │
-├──────────────────────────────────────────────────────────┤
-│ astrodyn_quantities (bottom of dep graph)                    │
-│   uom re-exports, Qty3<D, F>, phantom frames/scales,     │
-│   NormalizedQuat witness, F64Ext / Vec3Ext / Array3Ext   │
-└──────────────────────────────────────────────────────────┘
-```
-
-**Phase summary table:**
-
-| Phase | Issue | PR | Scope |
-|------:|------:|----:|-------|
-| 0 | [#102](https://github.com/simnaut/astrodyn/issues/102) | [#126](https://github.com/simnaut/astrodyn/issues/126) | `astrodyn_quantities` crate, `F64Ext`, custom diagnostics, `baselines.json` capture |
-| 1 | [#103](https://github.com/simnaut/astrodyn/issues/103) | [#130](https://github.com/simnaut/astrodyn/issues/130)–[#134](https://github.com/simnaut/astrodyn/issues/134) | Migrate leaf crates: `astrodyn_time`, `astrodyn_planet`, `astrodyn_atmosphere`, `astrodyn_ephemeris`, `jeod_test_data` |
-| 2 | [#104](https://github.com/simnaut/astrodyn/issues/104) | [#129](https://github.com/simnaut/astrodyn/issues/129), [#135](https://github.com/simnaut/astrodyn/issues/135)–[#140](https://github.com/simnaut/astrodyn/issues/140) | Migrate `astrodyn_math` (commitment-point gate) |
-| 3 | [#105](https://github.com/simnaut/astrodyn/issues/105) | [#141](https://github.com/simnaut/astrodyn/issues/141) | Migrate `astrodyn_frames` + `astrodyn_dynamics` typed siblings |
-| 4 | [#106](https://github.com/simnaut/astrodyn/issues/106) | [#142](https://github.com/simnaut/astrodyn/issues/142) | Migrate `astrodyn_gravity` + `astrodyn_interactions` typed siblings |
-| 5 | [#107](https://github.com/simnaut/astrodyn/issues/107) | [#143](https://github.com/simnaut/astrodyn/issues/143) | Migrate `astrodyn` public API + typestate `VehicleBuilder` |
-| 6 | [#108](https://github.com/simnaut/astrodyn/issues/108) | [#145](https://github.com/simnaut/astrodyn/issues/145) | Migrate `astrodyn_runner` + introduce `astrodyn::recipes` (`building_blocks`/`scenarios`/`verification`) |
-| 7 | [#109](https://github.com/simnaut/astrodyn/issues/109) | [#147](https://github.com/simnaut/astrodyn/issues/147) | Tier 3 wave A: VerificationCase one-liners + ExtrasComparator dispatch |
-| 8 | [#110](https://github.com/simnaut/astrodyn/issues/110) | [#146](https://github.com/simnaut/astrodyn/issues/146) | Tier 3 wave B: archetype-B classification + `recipes::helpers/` infrastructure |
-| 9 | [#111](https://github.com/simnaut/astrodyn/issues/111) | [#148](https://github.com/simnaut/astrodyn/issues/148) | Migrate root package + Bevy integration: typed Components + 5/20 systems |
-| 10 | [#112](https://github.com/simnaut/astrodyn/issues/112) | [#149](https://github.com/simnaut/astrodyn/issues/149) | Purge deprecated APIs + complete typed-sibling coverage + retire `sim_test_helpers` |
-| 11 | [#113](https://github.com/simnaut/astrodyn/issues/113) | (this PR) | Documentation, CI polish, compile-time budget enforcement |
-
-**Acceptance:** mission code reads like physics — `let altitude = 400.0.km()` —
-and the compiler rejects frame mismatches, scalar-vs-vector quaternion confusion,
-and unit-dimensional errors at compile time. See [Type-System](./Type-System) for the
-contributor primer and `crates/astrodyn_bevy/examples/typed_mission.rs` for the
-canonical worked example.
-
-### Post-Phase-8 ongoing work
-
-The original Phase 1–7 plan and Phase 8 type-system refactor closed in April 2026.
-Subsequent work is tracked as individual GitHub issues rather than as numbered
-phases. Notable workstreams that have landed since:
-
-- **Workspace rebrand** ([#387](https://github.com/simnaut/astrodyn/issues/387),
-  [#392](https://github.com/simnaut/astrodyn/issues/392)) — the `bevy_jeod` →
-  `astrodyn` / `astrodyn_*` rename plus `JeodPlugin` / `JeodSet` →
-  `AstrodynPlugin` / `AstrodynSet`. Fixtures and parsers were redistributed
-  (the standalone `jeod_test_data` crate retired in favor of
-  `astrodyn_verif_jeod`).
-- **Schedule simplification** ([#362](https://github.com/simnaut/astrodyn/issues/362))
-  — JEOD's 9 init/update steps collapsed to 7 `AstrodynSet` variants; multi-stage
-  integrators run as an inner loop inside `AstrodynSet::Integration`.
-- **Frame-tree ECS-native shape** ([#268](https://github.com/simnaut/astrodyn/issues/268),
-  PRs #260 / #263 / #280) — the arena-shaped `FrameTreeR` Resource and
-  `*FrameIdC` components were replaced by ECS frame entities (`FrameEntityC`,
-  `PfixFrameEntityC`, `RootFrameEntityR`) with state on
-  `FrameTransC`/`FrameRotC`/`FrameAngVelC`. Cross-frame queries go through the
-  `RelativeFrameState` / `FrameOrigin` `SystemParam`s. See
-  [Frame-Tree-ECS-Native](./Frame-Tree-ECS-Native).
-- **Articulated bodies** (frame-attached integration #198 / #206; cross-integ-frame
-  attach #299/#312/#314/#319/#350; mass-tree dual-write #308; per-body kernels
-  #358/#363; vehicle phantoms on `FlatPlate`/`AttachEvent`/`LvlhRelativeState`
-  #332).
-- **Single-API-surface scoping** ([#360](https://github.com/simnaut/astrodyn/issues/360))
-  — clarified that the production-path single-API rule applies to
-  `astrodyn_bevy` and downstream mission crates only; `astrodyn_runner` is
-  exempt because it owns its own state container.
-- **Bevy parity infrastructure** ([#389](https://github.com/simnaut/astrodyn/issues/389),
-  [#395](https://github.com/simnaut/astrodyn/issues/395)) —
-  `VerificationCaseParityExt::run_and_assert_parity` +
-  `SimulationBuilderBevyExt::populate_app` drive both `astrodyn_runner` and a
-  Bevy `App` from one `VerificationCase`; `parity_coverage.rs` enforces
-  `tier3_topics ⊂ bevy_parity_topics ∪ KNOWN_PARITY_GAPS`. Follow-on work
-  added 9 parity wrappers (#414) and migrated the deferred parity test set
-  to the recipe trait (#406, #415); the dyncomp_run6 wrapper was reinstated
-  (#416).
-- **Typed gateway** ([#388](https://github.com/simnaut/astrodyn/issues/388),
-  [#397](https://github.com/simnaut/astrodyn/issues/397)) — drove typed-quantity
-  bypass constructors out of the `astrodyn` gateway and discontinued untyped
-  construction across the public surface so every mission-facing builder path
-  is uniformly typed. Round-trip property tests now cover every typed sibling
-  ([#398](https://github.com/simnaut/astrodyn/issues/398) /
-  [#410](https://github.com/simnaut/astrodyn/issues/410)).
-- **Single-API-surface enforcement** ([#390](https://github.com/simnaut/astrodyn/issues/390)
-  / [#404](https://github.com/simnaut/astrodyn/issues/404)) — `astrodyn_runner`
-  and `astrodyn_bevy` declare `astrodyn` as their sole physics dep; the
-  `scripts/check_no_bypass_deps.sh` lint enforces the rule at CI time.
-- **Self-contained data assets** ([#144](https://github.com/simnaut/astrodyn/issues/144)
-  / [#403](https://github.com/simnaut/astrodyn/issues/403)) — gravity
-  coefficient binaries and DE/PCK ephemeris kernels are bundled into
-  `astrodyn_gravity` / `astrodyn_ephemeris` via `include_bytes!`, so a
-  fresh clone needs no external download to run any test tier. Spherical
-  harmonics recipes were promoted to the mission API as part of this work.
-- **Mass-tree wildcard typing** ([#396](https://github.com/simnaut/astrodyn/issues/396)
-  / [#417](https://github.com/simnaut/astrodyn/issues/417)),
-  **typed `Simulation::body_mass`** ([#408](https://github.com/simnaut/astrodyn/issues/408)
-  / [#409](https://github.com/simnaut/astrodyn/issues/409)) — the typed-quantity
-  surface continues to expand into runner internals.
-
-**Deferred items (tracked separately):**
-
-| Topic | Tracker |
-|-------|--------:|
-| Session types for integrator stage ordering (design spike) | [#150](https://github.com/simnaut/astrodyn/issues/150) |
-| Capability tokens vs Bevy SystemSets (design spike) | [#151](https://github.com/simnaut/astrodyn/issues/151) |
-| Branded `Simulation<'sim>` lifetimes (design spike) | [#152](https://github.com/simnaut/astrodyn/issues/152) |
-| Docker CSV regeneration pipeline modernization | [#153](https://github.com/simnaut/astrodyn/issues/153) |
-| Bevy `Reflect` impls for `uom`-backed types | [#154](https://github.com/simnaut/astrodyn/issues/154) |
-| Type-erase `FrameTransform`-shaped Bevy Components | [#155](https://github.com/simnaut/astrodyn/issues/155) |
-| `pre_step` hook on `VerificationCaseExt` | [#156](https://github.com/simnaut/astrodyn/issues/156) |
-| `EvaluationCase` recipe shape for non-propagating tests | [#157](https://github.com/simnaut/astrodyn/issues/157) |
-| Const-generic dimensional analysis | obviated by `uom` adoption (Phase 0) |
-| Spherical harmonics evaluation performance | tracked under [#65](https://github.com/simnaut/astrodyn/issues/65) |
-
----
-
-## 9. Key Architectural Decisions
+## 8. Key Architectural Decisions
 
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
@@ -1725,7 +1383,7 @@ phases. Notable workstreams that have landed since:
 
 ---
 
-## 10. Risks and Mitigations
+## 9. Risks and Mitigations
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
@@ -1734,8 +1392,8 @@ phases. Notable workstreams that have landed since:
 | **JEOD verification data requires Trick** | Cannot produce Tier 3 baseline trajectories without Trick installed | Start with Tier 1 (analytical) and Tier 2 (reference values) — these need no Trick. Generate Tier 3 baselines once, store as CSV. |
 | **Bevy's `FixedUpdate` assumes fixed timestep** | Adaptive integrators (RKF45, LSODE) need variable dt | Use inner sub-stepping loop within `FixedUpdate`. The outer schedule provides a maximum dt; the integrator may take smaller steps internally. |
 | **Quaternion convention mismatch** | Subtle rotation bugs that pass simple tests but fail complex scenarios | Document JEOD's convention (scalar-first, left-transform) explicitly. Write conversion functions at the `glam` boundary. Test with non-trivial rotations (not just identity or 90-degree). |
-| **Mass tree / attachment complexity** | Rigid body attachment/detachment is intricate and error-prone | Implement incrementally: single body first (Phase 1-2), then parent-child attachment (Phase 3), then multi-level trees (Phase 5). Test each level before proceeding. |
-| **Scope creep** | JEOD has 714 source files; reimplementing everything is years of work | Strict phasing. Each phase is independently useful and verifiable. Phase 1 alone enables two-body mission analysis. Resist adding features ahead of schedule. |
+| **Mass tree / attachment complexity** | Rigid body attachment/detachment is intricate and error-prone | Implement incrementally: single body first, then parent-child attachment, then multi-level trees. Test each level before proceeding. |
+| **Scope creep** | JEOD has 714 source files; reimplementing everything is years of work | Build incrementally. Each increment is independently useful and verifiable; point-mass two-body analysis works before harmonics or multi-body land. Resist adding features ahead of need. |
 | **`glam` vs `nalgebra` friction** | Two math libraries with different conventions, conversion overhead | Standardize on `glam` for 3-vectors and quaternions (hot path). Use `nalgebra` only for NxN matrices in gravity coefficients and similar. Define clear boundary types. |
 | **Glue layer overhead** | Extra indirection between ECS and physics | `astrodyn_bevy` is intentionally a thin glue crate (component derives, systems that delegate to `astrodyn`, plugin registration). The physics code only exists once. The overhead pays for itself in testability and portability. |
 | **Bevy breaking changes** | Bevy's rapid release cycle breaks the glue layer | Only `astrodyn_bevy` needs updating. Physics code in `astrodyn_*` and orchestration in `astrodyn` are untouched. Pin Bevy version in workspace; upgrade the glue crate when a new Bevy release lands. |

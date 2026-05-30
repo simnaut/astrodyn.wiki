@@ -9,7 +9,7 @@ round-trip property tests for every typed sibling (#398), typed
 `KinematicNodeState.trans` (#396).)*
 
 This document is the contributor primer for the typed quantity layer added by
-the type-system refactor (#101, Phases 0–11). It serves two audiences:
+the type-system refactor ([#101](https://github.com/simnaut/astrodyn/issues/101)). It serves two audiences:
 
 - **`astrodyn` internal contributors** adding a new frame, time scale,
   dimension, or recipe.
@@ -78,7 +78,7 @@ messages.
     `400.0.km()` instead of `Length::new::<kilometer>(400.0)`.
 
 - **Typed `astrodyn_*` siblings** — every public physics function in `astrodyn_*`
-  has a typed entry point (the f64 forms were deleted in Phase 10). Each
+  has a typed entry point (the f64 forms were since deleted). Each
   typed function takes typed inputs, calls `.raw_si()` to drop into the
   shared kernel for arithmetic density, and re-wraps on exit.
 
@@ -596,13 +596,13 @@ internals) and should not grow.
     rationale.
 
 - **Architecture**:
-  - [Strategy](./Strategy) §8 "Phase 8: Type-System Refactor (#101)".
+  - [Strategy](./Strategy) — three-layer architecture; the type-system refactor is tracked in [#101](https://github.com/simnaut/astrodyn/issues/101).
   - `CLAUDE.md` "Precision" and "Building a Mission Crate" sections.
 
-- **Phase issues** (closed): [#102](https://github.com/simnaut/astrodyn/issues/102), [#103](https://github.com/simnaut/astrodyn/issues/103), [#104](https://github.com/simnaut/astrodyn/issues/104), [#105](https://github.com/simnaut/astrodyn/issues/105), [#106](https://github.com/simnaut/astrodyn/issues/106), [#107](https://github.com/simnaut/astrodyn/issues/107), [#108](https://github.com/simnaut/astrodyn/issues/108), [#109](https://github.com/simnaut/astrodyn/issues/109),
+- **Refactor issues** (closed): [#102](https://github.com/simnaut/astrodyn/issues/102), [#103](https://github.com/simnaut/astrodyn/issues/103), [#104](https://github.com/simnaut/astrodyn/issues/104), [#105](https://github.com/simnaut/astrodyn/issues/105), [#106](https://github.com/simnaut/astrodyn/issues/106), [#107](https://github.com/simnaut/astrodyn/issues/107), [#108](https://github.com/simnaut/astrodyn/issues/108), [#109](https://github.com/simnaut/astrodyn/issues/109),
   [#110](https://github.com/simnaut/astrodyn/issues/110), [#111](https://github.com/simnaut/astrodyn/issues/111), [#112](https://github.com/simnaut/astrodyn/issues/112), [#113](https://github.com/simnaut/astrodyn/issues/113). Parent: [#101](https://github.com/simnaut/astrodyn/issues/101).
 
-- **Follow-on PRs landed since Phase 11** (this page is up to date through
+- **Follow-on PRs landed since the refactor** (this page is up to date through
   these): typed `TranslationalStateC<P: Planet>` end-to-end (#263);
   frame_switch_system rewrite (#280); Reflect derives dropped, Planet-flavored
   components promoted to `<P: Planet>` (#300); typed `AtmosphereState<P>`
@@ -624,7 +624,7 @@ internals) and should not grow.
   `KinematicNodeState.trans` is now typed via the mass-tree wildcard
   phantom (#396 / #417).
 
-- **Future work** (deferred trackers filed at Phase 11 close-out): [#150](https://github.com/simnaut/astrodyn/issues/150)
+- **Future work** (deferred trackers filed at refactor close-out): [#150](https://github.com/simnaut/astrodyn/issues/150)
   (session types), [#151](https://github.com/simnaut/astrodyn/issues/151) (capability tokens), [#152](https://github.com/simnaut/astrodyn/issues/152) (branded simulation
   lifetimes), [#153](https://github.com/simnaut/astrodyn/issues/153) (Docker CSV pipeline), [#154](https://github.com/simnaut/astrodyn/issues/154) (Bevy Reflect), [#155](https://github.com/simnaut/astrodyn/issues/155)
   (FrameTransform Component erasure), [#156](https://github.com/simnaut/astrodyn/issues/156) (`pre_step` hook), [#157](https://github.com/simnaut/astrodyn/issues/157)

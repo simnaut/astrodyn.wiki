@@ -41,7 +41,7 @@ in [#6](https://github.com/simnaut/astrodyn/issues/6), the DE421 path in [#27](h
   vector, with bounded solar-beta residuals at the
   `tier3_sim_solar_beta_edge.rs` tolerances (1.892e-5 / 3.446e-5 rad);
   the ~5e-5 to 1.5e-4 rad/day growth originally reported in [#27](https://github.com/simnaut/astrodyn/issues/27) was
-  Phase 4b historical observation and no longer holds at current
+  an earlier historical observation and no longer holds at current
   tolerances. Also: constant ~0.31 m offset on Moon-centered state
   after Apollo frame switch; ~0.97 m position over a 7-day Earth-Moon
   Clementine trajectory; ~2 m position drift on the SIM_Tides 23-day
@@ -94,7 +94,7 @@ in [#6](https://github.com/simnaut/astrodyn/issues/6), the DE421 path in [#27](h
   `ThermalIntegrableObject`.
 - **Why irreducible:** For SIM_3_ORBIT, the port already matches JEOD's
   scheduled-per-step thermal update, so the remaining ~0.03 m residual
-  meets the <5 m Phase 5 budget and is accepted as numerical noise
+  meets the <5 m budget and is accepted as numerical noise
   rather than a missing integrator feature. The DynManager
   multi-integrable-object work in [#114](https://github.com/simnaut/astrodyn/issues/114) remains relevant to derivative-
   class / first-order SRP configurations, where matching JEOD requires

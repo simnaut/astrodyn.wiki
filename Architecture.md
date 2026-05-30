@@ -100,7 +100,7 @@ declare any direct `astrodyn_*` physics-crate dep.
 
 ## See also
 
-- [Strategy](Strategy) — architecture and phase history (the big picture this rule
+- [Strategy](Strategy) — architecture and project history (the big picture this rule
   serves).
 - [Type-System](Type-System) — the typed quantities / phantom tags that travel
   through the layer boundaries.

@@ -1351,7 +1351,7 @@ may bundle:
 
 | Issue | Title | Why it touches this design |
 |-------|-------|----------------------------|
-| [#198](https://github.com/simnaut/astrodyn/issues/198) | Implement frame-attached body integration (Phase 5 DB.13–DB.21 deferred invariants) | Closes the kinematic-only attach path (JEOD's `attach_to_frame`). Issue body cites `SIM_dyncomp RUN_attach_to_ref_frame` cross-validation. |
+| [#198](https://github.com/simnaut/astrodyn/issues/198) | Implement frame-attached body integration (DB.13–DB.21 deferred invariants) | Closes the kinematic-only attach path (JEOD's `attach_to_frame`). Issue body cites `SIM_dyncomp RUN_attach_to_ref_frame` cross-validation. |
 | [#206](https://github.com/simnaut/astrodyn/issues/206) | Implement reference-frame attachment (SIM_ref_attach parity) | Same workstream as #198; #206's body explicitly notes "likely a single PR can close B1.1 + B1.9". |
 | [#199](https://github.com/simnaut/astrodyn/issues/199) | Support dynamic body-action lifecycle (SIM_removable_body_action parity) | Touches the attach/detach API surface (Bevy `Commands`-based body-action insertion). |
 | [#163](https://github.com/simnaut/astrodyn/issues/163) | Pre-1.0 API audit of astrodyn_runner::Simulation | The `SourceMutator` extension (A.1, PR 4) and the runner-side `BodyRefFrame::mass_point` gap (A.4) are natural items for this audit. |
