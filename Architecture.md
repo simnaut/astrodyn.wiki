@@ -15,10 +15,10 @@ systems that delegate to `astrodyn` functions, plugin registration).
 
 `astrodyn_bevy` depends **only** on `astrodyn` + `bevy` — never on `astrodyn_*`
 crates directly. **`astrodyn` is the single API surface for the production
-path:** every Bevy system, every mission crate, every downstream consumer that
-ships in a real simulation reads the workspace through `astrodyn` and only
-through `astrodyn`. The narrower the production-path surface, the smaller the
-contract that has to stay stable across phases.
+path:** every host — Bevy system, mission crate, batch runner, or third-party
+embedder — reads the workspace through `astrodyn` and only through `astrodyn`.
+The narrower the production-path surface, the smaller the contract that has to
+stay stable over time.
 
 This rule is scoped to the production path because the workspace also ships
 a standalone arena-state simulation harness (`astrodyn_runner`) whose role
@@ -28,15 +28,24 @@ intentional and what each consumer is allowed to depend on.
 
 Never put physics algorithms directly in a Bevy system function. The system
 queries components, then calls a `astrodyn` function. This keeps physics
-portable to other ECS frameworks, WASM, or standalone batch computation.
+portable to other ECS frameworks, WASM, or standalone batch computation — the
+engine is a removable consumer, never a dependency the physics reaches back
+into. (This is the JEOD↔Trick coupling we deliberately avoid; see
+[Strategy](./Strategy).)
 
-## `astrodyn_bevy` vs `astrodyn_runner`: two parallel consumers of `astrodyn`
+## `astrodyn_bevy` vs `astrodyn_runner`: two interchangeable drivers of `astrodyn`
 
-The titular simulation environment is **`astrodyn_bevy`** (`crates/astrodyn_bevy/`).
-It is the production target — Bevy ECS is the chosen runtime for mission code,
-and the ECS world is the single source of truth for all state.
+A **host** drives the `astrodyn` pipeline: it owns the state, decides how to
+store and schedule it, and calls the pipeline stages. The workspace ships two
+reference hosts, and the design admits others (a custom loop, a different ECS,
+a WASM embedding).
 
-**`astrodyn_runner` is a parallel non-Bevy consumer of `astrodyn`**, not a
+**`astrodyn_bevy`** (`crates/astrodyn_bevy/`) is the Bevy-ECS host: when the
+host is a Bevy app, the ECS world holds the state and Bevy systems call the
+pipeline stages. It is the mission-code runtime today, but it is a *driver*
+layered on top of `astrodyn`, not the framework the physics is built into.
+
+**`astrodyn_runner` is a parallel non-Bevy host of `astrodyn`**, not a
 dependency of `astrodyn_bevy`. It exists because the `astrodyn_*` and `astrodyn`
 crates have **zero Bevy dependency** by design (the layer rule above), so
 they can be exercised directly from a plain Rust binary that owns its own

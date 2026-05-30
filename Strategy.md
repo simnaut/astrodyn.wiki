@@ -1,8 +1,17 @@
 # astrodyn: Reimplementation Strategy
 
 Reimplementing [NASA JEOD](https://github.com/nasa/jeod) (JSC Engineering Orbital Dynamics)
-in Rust, using the [Bevy](https://bevyengine.org/) game engine's Entity Component System
-as the simulation framework — replacing NASA's Trick.
+in Rust as an **engine-agnostic** physics library. The physics has zero dependence on any
+simulation framework; a host drives it. [Bevy](https://bevyengine.org/) ECS
+(`astrodyn_bevy`) and the standalone arena runner (`astrodyn_runner`) are two
+interchangeable drivers, and a third-party host can drive the same pipeline with its own
+storage and scheduling.
+
+This is a deliberate departure from JEOD, whose physics carried a dependence on NASA's
+**Trick** sim framework (Trick-generated `S_define` wiring, logging, and job scheduling
+threaded into the physics). That coupling is the mistake we are avoiding: in astrodyn the
+engine is a removable consumer at the top of the stack, never a dependency the physics
+reaches back into.
 
 ## Table of Contents
 
@@ -39,8 +48,13 @@ recording, checkpoint/restart, and Python-based configuration.
 
 ### What are we building?
 
-A Rust reimplementation where **Bevy's ECS replaces Trick** as the simulation framework.
-Bevy provides:
+A Rust reimplementation of JEOD's physics as a library that **carries no sim framework
+of its own**. Where JEOD's physics reached into Trick (job scheduling, data recording,
+checkpoint/restart, Python configuration), astrodyn's physics is plain borrow-based Rust
+that a host owns and drives. The host supplies storage, scheduling, and I/O.
+
+One such host is a Bevy-ECS adapter (`astrodyn_bevy`), where the standard JEOD↔Trick
+correspondence maps cleanly onto Bevy primitives:
 
 - **Entities** in place of Trick simulation objects
 - **Components** in place of C++ class member data
@@ -49,21 +63,25 @@ Bevy provides:
 - **Schedules** in place of Trick's job ordering
 - **Plugins** in place of Trick's S_modules
 
-### Portability Goal
+But that mapping is one driver's choice, not a property of the physics. `astrodyn_runner`
+provides the same capability with a plain arena-state container and an explicit step loop,
+and a third-party host could use any other storage or scheduler.
 
-While Bevy is the primary executor, **the physics and math must not depend on Bevy**.
-The codebase is split into three layers:
+### Engine independence
+
+Engine independence is the primary design constraint, not an afterthought: **the physics
+and math must not depend on any sim engine.** The codebase is split into three layers:
 
 - **`astrodyn_*` crates** — Pure Rust libraries containing all physics, math, algorithms,
   data models, and domain types. Zero Bevy dependency.
 
-- **`astrodyn` crate** — ECS-agnostic orchestration layer (the workspace **root**
+- **`astrodyn` crate** — engine-agnostic orchestration layer (the workspace **root**
   package, `src/` at workspace root). Composes `astrodyn_*` functions into pipeline
   stages, owns the `VehicleBuilder` typestate, provides the `recipes::*` catalog,
-  and re-exports every type that ECS adapters need. Zero Bevy dependency. The
-  parallel `astrodyn_runner` crate (under `crates/astrodyn_runner/`) is a non-Bevy
-  consumer of this layer that owns its own state container — it is the test
-  harness used by Tier 3 cross-validation tests, not part of the production path.
+  and re-exports every type a host needs. Zero Bevy dependency. The parallel
+  `astrodyn_runner` crate (under `crates/astrodyn_runner/`) is a non-Bevy consumer
+  of this layer that owns its own state container — it is the standalone batch host
+  and the harness used by Tier 3 cross-validation tests.
 
 - **`astrodyn_bevy` crate** (`crates/astrodyn_bevy/`) — Thin Bevy integration layer
   that depends **only** on `astrodyn` + `bevy`. Defines component wrappers, systems
@@ -835,15 +853,15 @@ The codebase has three layers:
 1. **`astrodyn_*` crates** — Pure physics algorithms and data types. Zero Bevy dependency.
    Define per-function operations (gravity evaluation, RK4 step, drag computation, etc.).
 
-2. **`astrodyn` crate** — ECS-agnostic orchestration. Zero Bevy dependency. Composes
+2. **`astrodyn` crate** — engine-agnostic orchestration. Zero Bevy dependency. Composes
    `astrodyn_*` functions into pipeline stages and provides:
-   - **Per-body functions** (primary API for ECS adapters): `accumulate_gravity()`,
+   - **Per-body functions** (primary API for any host): `accumulate_gravity()`,
      `evaluate_atmosphere()`, `collect_and_resolve_forces()`, `integrate_body()`,
-     `validate_body()`. All borrow-based — the ECS world remains the source of truth.
+     `validate_body()`. All borrow-based — the host's own storage remains the source of truth.
    - **`Simulation` runner** (for non-ECS use): standalone struct for batch propagation,
      scripting, and tests. Owns state internally.
    - **`PipelineStage` enum** and `PIPELINE_ORDER`: canonical stage ordering that any
-     adapter must respect.
+     host must respect.
 
 3. **`astrodyn_bevy` crate** (`crates/astrodyn_bevy/`) — Thin Bevy glue. All
    system functions, component definitions, schedule sets, plugin registration,
@@ -859,7 +877,7 @@ layer extracts this orchestration into a single, Bevy-free crate that any ECS (o
 ECS) can use directly.
 
 `astrodyn_bevy` depends **only** on `astrodyn` and `bevy` — never on `astrodyn_*`
-crates directly. `astrodyn` re-exports all types that ECS adapters need, making it
+crates directly. `astrodyn` re-exports all types a host needs, making it
 the **single API surface for the production path** (every Bevy system, every
 mission crate, every downstream consumer that ships in a real simulation reads the
 workspace through `astrodyn` and only through `astrodyn`; #360 scoped this rule
