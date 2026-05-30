@@ -108,5 +108,7 @@ register on.
 - Invariants:
   [`docs/JEOD_invariants.md`](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md)
   rows `IN.32`, `IG.31`–`IG.33`, `DM.04`.
-- Strategy context: [Strategy §4 System Pipeline](./Strategy#4-system-pipeline)
-  — schedule ordering and multi-stage integration mechanics.
+- Pipeline context: [Strategy §4 Pipeline Stages](./Strategy#4-pipeline-stages)
+  (engine-neutral stage order) and
+  [Bevy-Adapter § Execution schedule](./Bevy-Adapter#execution-schedule)
+  (the `FixedUpdate` schedule and multi-stage integration mechanics).

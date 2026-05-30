@@ -16,10 +16,10 @@ reaches back into.
 ## Table of Contents
 
 - [1. Project Overview](#1-project-overview)
-- [2. ECS Architecture Mapping](#2-ecs-architecture-mapping)
+- [2. From JEOD's Architecture to the Pipeline](#2-from-jeods-architecture-to-the-pipeline)
 - [3. Component Design](#3-component-design)
-- [4. System Pipeline](#4-system-pipeline)
-- [5. Plugin Architecture](#5-plugin-architecture)
+- [4. Pipeline Stages](#4-pipeline-stages)
+- [5. Workspace Structure and Layering](#5-workspace-structure-and-layering)
 - [6. Verification Strategy](#6-verification-strategy)
 - [6b. JEOD Invariant Tracking](#6b-jeod-invariant-tracking)
 - [7. JEOD Data Ingestion](#7-jeod-data-ingestion)
@@ -99,86 +99,57 @@ This separation means:
 4. **Stability**: Physics crates are insulated from Bevy's rapid release cycle and
    breaking API changes.
 
-### Why Bevy?
-
-| Concern | Trick | Bevy |
-|---------|-------|------|
-| Language | C++/Python | Rust (memory safety, no UB) |
-| Architecture | OOP with manager objects | Data-oriented ECS |
-| Parallelism | Manual thread management | Automatic system parallelism |
-| Ecosystem | NASA-internal | Open source, active community |
-| Visualization | External tools | Built-in rendering, egui integration |
-| Distribution | Complex build chain | `cargo build` |
-
 ---
 
-## 2. ECS Architecture Mapping
+## 2. From JEOD's Architecture to the Pipeline
 
-### The Core Translation
+JEOD is built on deep OOP hierarchies with manager god-objects. Reimplementing it
+is not a mechanical transliteration — it requires rethinking how state flows
+through the simulation. The engine-neutral half of that rethink, captured by the
+`astrodyn` pipeline, is:
 
-JEOD is built on deep OOP hierarchies with manager god-objects. The translation is not
-mechanical — it requires rethinking how state flows through the simulation.
+- **Manager singletons → per-stage functions + plain state.** JEOD's
+  `DynManager`, `GravityManager`, `TimeManager`, and `EphemerisManager` are
+  coordinating god-objects. In `astrodyn` their *state* becomes plain data the
+  host owns (e.g. `SimulationTime`, `EphemerisData`) and their *behavior* becomes
+  borrow-based per-body functions (`accumulate_gravity`, `evaluate_atmosphere`,
+  `integrate_body`, …) that a host calls in order.
+- **Deep class hierarchies → composition of focused types.** A 1200-line
+  `DynBody` becomes a handful of small, independent types (`TranslationalState`,
+  `RotationalState`, `MassProperties`, …) that a host stores however it likes;
+  there is no inheritance.
+- **Pointer trees → arena-indexed trees.** JEOD's `RefFrame` and `MassBody` trees
+  use raw pointers; `astrodyn` expresses the same structure with handle/index-based
+  trees that don't assume a particular storage engine.
+- **Virtual dispatch → enums (or trait objects).** JEOD's `GravitySource` /
+  `Atmosphere` virtual bases become enums for the closed model sets, or
+  `Box<dyn Trait>` where user extension is wanted.
+- **Method-call ordering → an explicit stage order.** JEOD's implicit call
+  sequence becomes the explicit `PIPELINE_ORDER` (see §4) that every host respects.
 
-```
-JEOD (OOP)                          Bevy (ECS)
-─────────────────────────────────   ─────────────────────────────────
-DynBody class (1200 lines)      →   ~10 focused Components on an Entity
-DynManager.gravitation()         →   gravity_computation_system
-GravityManager (singleton)       →   Resource + System
-TimeManager (singleton)          →   Resource + System
-RefFrame tree (pointer graph)    →   Entity hierarchy (Parent/Children)
-BodyAction subclasses            →   Events or Commands
-Virtual dispatch (GravitySource) →   Trait objects or enum dispatch
-Method call ordering             →   System ordering constraints
-```
+This decomposition is independent of any runtime. How a specific host *realizes*
+it — ECS components and systems for the Bevy adapter, an arena and a step loop for
+`astrodyn_runner` — is the host's concern. The Bevy realization (the JEOD→ECS
+mapping table, manager→Resource+System, pointer-tree→`Parent`/`Children`, etc.) is
+documented on the
+[Bevy-Adapter](./Bevy-Adapter#mapping-the-pipeline-onto-ecs) page.
 
-### Pattern-by-Pattern Mapping
+### Core → Orchestration → Host separation
 
-**Manager Pattern → Resource + Systems**
-
-JEOD's `DynManager`, `GravityManager`, `TimeManager`, and `EphemerisManager` are
-singletons that coordinate subsystems. In ECS:
-
-- Manager **state** becomes a `Resource` (e.g., `SimulationTime`, `EphemerisData`)
-- Manager **behavior** becomes one or more `System`s
-- Manager **coordination** becomes system ordering via `configure_sets()`
-
-**Class Hierarchy → Component Composition**
-
-JEOD: `DynBody : RefFrameOwner, IntegrableObject` — deep inheritance tree.
-ECS: An entity gets the components it needs. No inheritance. A "DynBody" is just an entity
-that has `TranslationalState` + `RotationalState` + `MassProperties` + etc.
-
-**Tree Structures → Bevy's Entity Hierarchy**
-
-JEOD's `RefFrame` tree and `MassBody` tree use raw pointers. Bevy has built-in
-`Parent`/`Children` components that give us the same tree structure with safe entity
-references.
-
-**Virtual Dispatch → Enum or Trait Objects**
-
-JEOD uses virtual base classes (`GravitySource`, `Atmosphere`, etc.) for extensibility.
-In Rust: use an enum for the closed set of known models, or `Box<dyn Trait>` for
-user-extensible models. Prefer enums where the model set is fixed (gravity, atmosphere).
-
-**Core → Orchestration → Glue Separation**
-
-All of the above mappings happen in three layers:
+All of the above lands in three layers (see §5 for the full crate map):
 
 ```
-astrodyn_dynamics        (plain Rust structs, pure functions)
+astrodyn_dynamics, astrodyn_gravity, …   (plain Rust structs, pure functions)
     ↕ used by
 astrodyn             (orchestration: composes astrodyn_* functions, re-exports types)
     ↕ used by
-astrodyn_bevy        (derives Component/Resource, defines systems that delegate to astrodyn)
+a host               (astrodyn_runner, astrodyn_bevy, or your own)
 ```
 
-The `astrodyn_*` crates define algorithms. `astrodyn` composes them into pipeline stages
-and re-exports all types. `astrodyn_bevy` depends only on `astrodyn` —
-switching to another ECS means writing a new glue crate that calls the same
-`astrodyn` functions. `astrodyn_runner` is a parallel non-Bevy consumer of `astrodyn`
-that owns its own state container (used as the Tier 3 test harness, not in the
-production path).
+The `astrodyn_*` crates define algorithms. `astrodyn` composes them into pipeline
+stages and re-exports all types. A host depends only on `astrodyn` (plus its own
+engine) — switching engines means writing a new host that calls the same
+`astrodyn` functions.
 
 ---
 
@@ -488,188 +459,54 @@ pub struct PlanetFixedPosition {
 pub fn cartesian_to_geodetic(pos: DVec3, shape: &PlanetShape) -> PlanetFixedPosition { ... }
 ```
 
-### 3.8 Bevy Components
+### 3.8 Host storage
 
-Component wrappers live in `crates/astrodyn_bevy/src/components/` (split across
-`state.rs`, `gravity.rs`, `frame_tree.rs`, `mass_tree.rs`, …). Each wraps an
-`astrodyn` type with `#[derive(Component)]` and a `C` suffix. Most are now also
-parameterized by a planet phantom (e.g. `TranslationalStateC<P: Planet>`) so the
-compiler refuses to mix bodies integrated in different planet-inertial frames:
-
-```rust
-// ── crates/astrodyn_bevy/src/components/state.rs ────────────────────
-
-#[derive(Component, Deref, DerefMut)]
-pub struct TranslationalStateC<P: Planet>(pub TranslationalState, PhantomData<P>);
-
-#[derive(Component, Deref, DerefMut)]
-pub struct RotationalStateC(pub RotationalState);
-
-#[derive(Component, Deref, DerefMut)]
-pub struct MassPropertiesC(pub MassProperties);
-
-#[derive(Component, Deref, DerefMut)]
-pub struct DynamicsConfigC(pub DynamicsConfig);
-
-#[derive(Component, Deref, DerefMut)]
-pub struct GravityControlsC(pub GravityControls<Entity>);
-// ... etc.
-```
-
-Entities are spawned with individual components (no bundle struct):
-
-```rust
-commands.spawn((
-    TranslationalStateC(state),
-    RotationalStateC(rot),
-    MassPropertiesC(mass),
-    DynamicsConfigC(config),
-    GravityControlsC(controls),
-    GravityAccelerationC(GravityAcceleration::default()),
-    TotalForceC(TotalForce::default()),
-    FrameDerivativesC(FrameDerivatives::default()),
-));
-```
+Each core type above is stored by the host. A non-ECS host (`astrodyn_runner`)
+keeps them in its arena directly; the Bevy adapter wraps them as
+`#[derive(Component)]` newtypes (`TranslationalStateC<P: Planet>`, …) — see
+[Bevy-Adapter § Bevy components](./Bevy-Adapter#bevy-components). Either way the
+type that carries the physics is the plain `astrodyn` struct; the wrapper only
+adds storage/engine plumbing.
 
 ---
 
-## 4. System Pipeline
+## 4. Pipeline Stages
 
-> **See also:** [Integration-Groups](./Integration-Groups) — how the
-> Bevy schedule maps to JEOD's `JeodIntegrationGroup` concept; multi-body
-> coordination, multi-stage integrators, and the separate-group escape
-> hatch.
+A simulation step runs a fixed sequence of stages. The canonical order is the
+engine-neutral `PipelineStage` enum / `PIPELINE_ORDER` in `astrodyn`; every host
+executes the stages in this order, whether as scheduled ECS system sets or as a
+straight-line step loop. The order mirrors JEOD's `DynManager` sequencing —
+JEOD's nine init/update steps collapse to seven stages because gravity and
+atmosphere share the `Environment` stage and frame propagation rides inside
+integration as its post-step (issue
+[#362](https://github.com/simnaut/astrodyn/issues/362)):
 
-### Execution Schedule
+1. **TimeUpdate** — advance TAI; derive UTC/UT1/TDB/GMST.
+2. **EphemerisUpdate** — planet positions from DE4xx; planet-fixed (RNP) rotations.
+3. **Environment** — spherical-harmonics gravity and atmospheric density at each body.
+4. **Interaction** — aerodynamic drag, SRP (flat-plate / cannonball), gravity-gradient torque.
+5. **ForceCollection** — sum the force/torque contributions into the total wrench.
+6. **Integration** — propagate state (RK4 / RKF45 / Gauss-Jackson / ABM4), sync body→frame, distance-triggered frame switch, kinematic walk from the root.
+7. **DerivedState** — orbital elements, Euler angles, geodetic coords, LVLH, solar beta, lighting.
 
-JEOD's integration loop translates to Bevy's `FixedUpdate` schedule, partitioned into
-the seven `AstrodynSet` variants defined in `crates/astrodyn_bevy/src/sets.rs`. The
-ordering matches JEOD's `DynManager` sequencing — JEOD's nine init/update steps
-collapse to seven sets because gravity + atmosphere both run in `Environment`, and
-frame propagation rides inside the integration system as its post-step (issue
-[#362](https://github.com/simnaut/astrodyn/issues/362)).
+Each stage is a borrow-based `astrodyn` function (or a small group of them); the
+host owns the state they read and write. Multi-stage integrators (RK4's four
+sub-steps, etc.) run their inner loop *inside* the integration stage rather than
+spreading across the pipeline.
 
-```
-FixedUpdate
- |
- |-- AstrodynSet::TimeUpdate
- |     '-- time_advance_system            // advance TAI, compute UTC/UT1/TDB/GMST
- |
- |-- AstrodynSet::EphemerisUpdate         // .after(TimeUpdate)
- |     |-- ephemeris_update_system        // update planet positions from DE4xx
- |     '-- planet_fixed_rotation_system   // update planet-fixed frame rotations (RNP)
- |
- |-- AstrodynSet::Environment             // .after(EphemerisUpdate)
- |     |-- gravity_computation_system     // for each body: spherical harmonics accel
- |     '-- atmosphere_update_system       // compute density at body positions
- |
- |-- AstrodynSet::Interaction             // .after(Environment)
- |     |-- aero_drag_system               // F_drag = 0.5 * rho * v^2 * Cd * A
- |     |-- flat_plate_srp_system          // solar radiation pressure (flat plate)
- |     |-- cannonball_srp_system          // solar radiation pressure (cannonball)
- |     '-- gravity_torque_system          // gravity gradient torque
- |
- |-- AstrodynSet::ForceCollection         // .after(Interaction)
- |     |-- force_collection_system        // sum all force components -> TotalForce
- |     '-- wrench_aggregation_system      // composite-rigid-body wrench accumulation
- |
- |-- AstrodynSet::Integration             // .after(ForceCollection)
- |     |-- integration_system             // propagate state via RK4/GJ/ABM4
- |     |-- sync_body_to_frame_system      // mirror body state into frame entity
- |     |-- frame_switch_system            // distance-triggered re-parenting
- |     '-- propagate_state_from_root_post_integration_system  // kinematic walk
- |
- '-- AstrodynSet::DerivedState            // .after(Integration)
-       |-- orbital_elements_system        // Cartesian -> Keplerian
-       |-- euler_angles_system            // quaternion -> Euler angles
-       |-- geodetic_system                // inertial -> geodetic coords
-       |-- lvlh_system                    // compute LVLH frame state
-       |-- solar_beta_system              // solar beta angle
-       '-- earth_lighting_system          // shadow / illumination geometry
-```
+**Host realizations:**
 
-### System Ordering in Code
-
-```rust
-app.configure_sets(FixedUpdate, (
-    AstrodynSet::TimeUpdate,
-    AstrodynSet::EphemerisUpdate.after(AstrodynSet::TimeUpdate),
-    AstrodynSet::Environment.after(AstrodynSet::EphemerisUpdate),
-    AstrodynSet::Interaction.after(AstrodynSet::Environment),
-    AstrodynSet::ForceCollection.after(AstrodynSet::Interaction),
-    AstrodynSet::Integration.after(AstrodynSet::ForceCollection),
-    AstrodynSet::DerivedState.after(AstrodynSet::Integration),
-));
-```
-
-### Multi-Stage Integration
-
-JEOD uses multi-stage integrators (e.g., RK4 has 4 stages per timestep, each requiring a
-fresh force evaluation). This is handled with a resource tracking stage state:
-
-```rust
-#[derive(Resource)]
-pub struct IntegrationState {
-    pub method: IntegrationMethod,
-    pub current_stage: usize,
-    pub total_stages: usize,
-    pub dt: f64,
-}
-
-pub enum IntegrationMethod {
-    Rk4,                    // 4 stages, fixed step
-    Rkf45 { tol: f64 },    // adaptive step
-    GaussJackson { order: usize },  // multi-step
-}
-```
-
-The `integration_system` runs the full multi-stage loop internally: for each stage it
-re-evaluates forces, computes derivatives, and advances the stage. This keeps the
-multi-stage logic contained rather than spreading it across the schedule.
-
-### Key System Signatures
-
-Bevy systems are thin wrappers that query components and delegate to `astrodyn_*` pure
-functions. This keeps the physics testable without Bevy.
-
-```rust
-// ── crates/astrodyn_bevy/src/systems/ ──────────────────────────
-
-fn gravity_computation_system(
-    mut bodies: Query<(&TranslationalState, &BevyGravityControls, &mut GravityAcceleration)>,
-    sources: Query<(&GravitySource, &RefFrameState), With<Planet>>,
-) {
-    for (state, controls, mut accel) in &mut bodies {
-        // Delegate to pure function from astrodyn_gravity
-        *accel = astrodyn_gravity::compute_all_gravity(
-            state.position, controls, |entity| sources.get(entity),
-        );
-    }
-}
-
-// ── crates/astrodyn_bevy/src/systems/ ──────────────────────────
-
-fn integration_system(
-    mut bodies: Query<(
-        &TotalForce, &MassProperties, &DynamicsConfig,
-        &mut TranslationalState, &mut RotationalState,
-        &mut FrameDerivatives,
-    )>,
-    integ_state: Res<IntegrationState>,
-) {
-    for (force, mass, config, mut trans, mut rot, mut derivs) in &mut bodies {
-        // Delegate to pure function from astrodyn_dynamics
-        astrodyn_dynamics::integrate_step(
-            &force, mass, config, &mut trans, &mut rot, &mut derivs,
-            integ_state.method, integ_state.dt,
-        );
-    }
-}
-```
+- **Bevy adapter** — maps the stages onto seven `AstrodynSet` system sets in
+  `FixedUpdate`; see
+  [Bevy-Adapter § Execution schedule](./Bevy-Adapter#execution-schedule) and
+  [Integration-Groups](./Integration-Groups) (multi-body coordination,
+  multi-stage integrators, the separate-group escape hatch).
+- **`astrodyn_runner`** — calls the stage functions in order from its
+  `Simulation::step()` loop.
 
 ---
 
-## 5. Plugin Architecture
+## 5. Workspace Structure and Layering
 
 ### Crate Organization
 
@@ -677,7 +514,7 @@ The workspace has three layers: **core physics crates** (`astrodyn_*`), the
 **orchestration crate** `astrodyn` (the workspace root package under `src/`),
 and the **Bevy glue crate** `astrodyn_bevy` (under `crates/astrodyn_bevy/`).
 `astrodyn_bevy` depends only on `astrodyn` + `bevy` — see
-[Section 1: Portability Goal](#portability-goal). The parallel
+[§1 Engine independence](#engine-independence). The parallel
 `astrodyn_runner` (under `crates/astrodyn_runner/`) is a non-Bevy consumer of
 `astrodyn` used as the in-workspace test harness for Tier 3 cross-validation
 and offline propagation.
@@ -890,30 +727,14 @@ harness — Tier 3 cross-validation tests, batch propagation, scripting — and 
 never published as a mission consumer. See `CLAUDE.md` for the full
 `astrodyn_bevy` vs `astrodyn_runner` asymmetry rules.
 
-### Top-Level Plugin Composition
+### Host wiring
 
-All Bevy glue lives in a single `AstrodynPlugin` in
-`crates/astrodyn_bevy/src/lib.rs` (renamed from `JeodPlugin` in
-[#392](https://github.com/simnaut/astrodyn/issues/392)). The plugin registers
-resources, configures schedule set ordering, and adds all systems inline —
-there are no separate sub-plugins per domain.
-
-```rust
-pub struct AstrodynPlugin;
-
-impl Plugin for AstrodynPlugin {
-    fn build(&self, app: &mut App) {
-        // Insert resources (SimulationTime, EphemerisData, etc.)
-        // Configure AstrodynSet schedule set ordering in FixedUpdate
-        // Add all systems (time, gravity, integration, derived states, etc.)
-        //   each assigned to the appropriate AstrodynSet
-    }
-}
-```
-
-Users add `AstrodynPlugin` to get the full simulation pipeline. Since all systems
-live in one plugin, selective opt-in is done by which components are spawned
-on entities, not by choosing sub-plugins.
+Each host wires the pipeline into its own runtime. The Bevy adapter's wiring —
+the single `AstrodynPlugin`, resource registration, and schedule-set ordering —
+is documented on the
+[Bevy-Adapter § Plugin composition](./Bevy-Adapter#plugin-composition) page;
+`astrodyn_runner` instead owns an arena and calls the stage functions from its
+`Simulation::step()` loop.
 
 ---
 
