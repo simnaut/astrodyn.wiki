@@ -75,7 +75,7 @@ reference data.
 *Trace:* JEOD `ref_frame_compute_relative_state.cc`; #659 R4; JEOD_INV RF.01,
 RF.02, RF.06, RF.07; [Common-Pitfalls](./Common-Pitfalls).
 
-### RFS-103 Deterministic composition
+### RFS-102 Deterministic composition
 Every non-root frame **shall** have exactly one parent; relative state
 **shall** be computed along the unique path through the common ancestor; and
 equivalent decompositions of the same query — including composition through
@@ -91,7 +91,7 @@ recorded cost of violating this, and hosts legitimately differ in tree shape.
 cycle-rejection negative tests; bit-comparison across equivalent tree shapes.
 *Trace:* JEOD tree model; issue #562; JEOD_INV RF.13.
 
-### RFS-105 State-preserving restructure
+### RFS-103 State-preserving restructure
 Moving a frame to a new parent (integration-frame switch, attach/detach)
 **shall** preserve the frame's absolute state.
 
@@ -149,7 +149,7 @@ both the claimed and the recorded identity.
 *Trace:* CLAUDE.md "Fail Loudly" and "JEOD Convention Rule"; JEOD_INV TS.01;
 #659 R6; incidents above.
 
-### RFS-303 Unresolved references detectable, never silently resolved
+### RFS-302 Unresolved references detectable, never silently resolved
 A reference to a frame that is missing, not yet present, or stale **shall** be
 detectable by the consumer as an observable outcome, and **shall never** be
 silently treated as resolved — in particular, never silently resolve to a
@@ -167,7 +167,7 @@ reference; no path silently substitutes another frame.
 *Trace:* #659 R8; RFS-401; arena `FrameId` aliasing hazard (June 2026 audit).
 JEOD's null-lookup vs hard-fail split is design precedent, not a requirement.
 
-### RFS-304 Structural and semantic integrity by construction
+### RFS-303 Structural and semantic integrity by construction
 The system **shall** reject, at the point of introduction and with named
 diagnostics: cycles; duplicate frame identities; references that would span
 disconnected structures without declaration; structure that violates frame
@@ -210,7 +210,7 @@ space.
 persisted resolution round-trips.
 *Trace:* #659 R1, R5; June 2026 identity-mechanism inventory.
 
-### RFS-403 Recoverable relationships
+### RFS-402 Recoverable relationships
 The from/to relationship of any transform or relative state **shall** be
 expressible and recoverable at runtime, as data.
 
@@ -265,7 +265,7 @@ this guarantee must be stated in terms of which fields are canonical.
 on canonical fields; record→replay equivalence tests.
 *Trace:* #659 R5 and motivation ("persistence and replay"); incident #562.
 
-### RFS-603 Consumer independence
+### RFS-602 Consumer independence
 A read-only consumer (renderer, logger, analyzer) **shall** be able to
 interpret the serialized form without the producer's code and without the
 frame system's full implementation.
@@ -278,7 +278,7 @@ contract.
 the documented form alone.
 *Trace:* #659 motivation; engine-independence non-negotiable.
 
-### RFS-605 Boundary-crossing state metadata: epoch and origin
+### RFS-603 Boundary-crossing state metadata: epoch and origin
 Frame state that is exchanged, persisted, or composed from multiple sources
 **shall** carry interpretable metadata: an associable time validity
 (**epoch** — when), and its **origin** — **integrated**, **derived**, or
@@ -329,7 +329,7 @@ query → loud, diagnostic failure.
 *Trace:* #659 motivation ("multi-source composition") and R1; prior-art audit
 (tf2, SPICE); June 2026 judging (named the implicit-graft hazard).
 
-### RFS-703 Runtime-definable frames
+### RFS-702 Runtime-definable frames
 Frames unknown at build time **shall** be fully representable — identity,
 classification, state, topology participation, and exchange — on par with
 statically-defined frames.
@@ -341,7 +341,7 @@ external vehicles, site frames defined in config or over the wire).
 relative-state queries and exchange round-trips.
 *Trace:* #659 R7.
 
-### RFS-704 Lossless, guarantee-preserving static↔runtime correspondence
+### RFS-703 Lossless, guarantee-preserving static↔runtime correspondence
 Producers computing with statically-defined frames **shall** be able to
 publish into the runtime representation without losing identity or
 relationship information, and — where the target is a statically-defined
@@ -368,9 +368,9 @@ membrane); JEOD_INV TS.01 discipline.
 
 ---
 
-## 9xx — Usability
+## 8xx — Usability
 
-### RFS-906 Common-case simplicity
+### RFS-801 Common-case simplicity
 Mission code composing standard scenarios (defining vehicles, reading states)
 **shall not** be required to interact with frame machinery beyond naming the
 frames it cares about. Advanced capabilities — exchange, multi-source
@@ -413,10 +413,8 @@ deliberately not duplicated as requirements in this spec:
   patterns; the compile-time diagnostics culture is documented in
   [Type-System](./Type-System).
 
-(ID gaps in this draft are rows removed or merged during review — see the
-wiki commit history for each removal’s rationale. Gaps stay unallocated
-rather than renumbering mid-review; a single renumber can happen at
-acceptance.)
+(Requirements were renumbered contiguously during draft review; the wiki
+commit history records the old→new mapping.)
 
 ## Out of scope — design freedoms
 
@@ -430,7 +428,7 @@ the requirements above may choose freely:
   requires of the result. A self-describing form — schema version and
   conventions carried in-band, CCSDS-style, validated before any state is
   interpreted — is a recommended design device for honoring RFS-201/RFS-301/
-  RFS-603 across process boundaries; recorded here as design guidance, not a
+  RFS-602 across process boundaries; recorded here as design guidance, not a
   requirement.
 - API shapes, type-system mechanics, trait design, crate placement.
 - Eager vs lazy evaluation strategy. Unconstrained by this spec — but note
@@ -447,8 +445,7 @@ the requirements above may choose freely:
   demands it.
 - Time-buffered, interpolating transform queries (tf2-style). Not a present
   need; replay (RFS-601) is the recorded-sequence form of the requirement.
-- Where correctness checks live relative to the hot path. Design guidance
-  (ex-RFS-904): the per-step relative-state walk is the inner loop of every
+- Where correctness checks live relative to the hot path. Design guidance: the per-step relative-state walk is the inner loop of every
   simulation; concentrate identity/classification/integrity checking at
   construction, exchange, and reinterpretation boundaries so guarantees stay
   affordable — a correctness layer that taxes the inner loop gets bypassed
