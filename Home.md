@@ -4,6 +4,17 @@ Project documentation. Most docs live here; the only doc that stays in
 the repo is [JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md)
 (tagged in source as `// JEOD_INV: XX.YY`, so it has to live next to the code).
 
+## Specifications
+
+- **[Specification](./Specification)** — requirements-level documents: the
+  fundamental needs each design iteration is measured against, with rationale
+  and trace links. Deliberately design-free.
+  - [Spec-Reference-Frame-Requirements](./Spec-Reference-Frame-Requirements) —
+    high-level software requirements for the reference frame system (typed
+    facade + runtime layer + exchange), distilled from
+    [#659](https://github.com/simnaut/astrodyn/issues/659) and the June 2026
+    design exploration.
+
 ## Pre-release audit
 
 Originally anchored at commit
