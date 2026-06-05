@@ -198,18 +198,23 @@ loudly, naming both the claimed and the recorded identity.
 *Trace:* #659 R6; current `from_untyped_unchecked` / `get_state_typed`
 caller-asserts baseline.
 
-### RFS-303 Unresolved-reference detection with two-tier severity
-The system **shall** detect references to frames that are missing or
-unresolved. Speculative lookups **shall** report recoverably; load-bearing
-resolution failures **shall** fail loudly, naming the unresolved reference.
+### RFS-303 Unresolved references detectable, never silently resolved
+A reference to a frame that is missing, not yet present, or stale **shall** be
+detectable by the consumer as an observable outcome, and **shall never** be
+silently treated as resolved — in particular, never silently resolve to a
+different frame (e.g. through storage-slot reuse) or to a substituted default.
 
-*Rationale:* JEOD's model: lookups return null and callers choose severity —
-but load-bearing sites hard-fail (`DynBody::set_integ_frame` aborts on an
-unresolvable integration frame). Silent mishandling of a dangling reference is
-the failure mode #659 R8 forbids.
-*Verification:* Tests for both tiers.
-*Trace:* #659 R8; JEOD `RefFrameManager::find_ref_frame`,
-`dyn_body_integration.cc`.
+*Rationale:* Companion to RFS-401: if identity can be held and resolved
+later — across documents, processes, and time — a resolution miss is a normal
+data condition that consumers must be able to surface (#659 R8), while silent
+mis-resolution is wrong physics with no symptom (the current arena handle is a
+bare index with no guard against slot aliasing). How loud a given call site is
+on absence — recoverable result vs immediate failure — is severity policy,
+left to design and to the Fail-Loudly rule for misconfigurations.
+*Verification:* Negative tests: dangling/stale reference reported naming the
+reference; no path silently substitutes another frame.
+*Trace:* #659 R8; RFS-401; arena `FrameId` aliasing hazard (June 2026 audit).
+JEOD's null-lookup vs hard-fail split is design precedent, not a requirement.
 
 ### RFS-304 Structural and semantic integrity by construction
 The system **shall** reject, at the point of introduction and with named
