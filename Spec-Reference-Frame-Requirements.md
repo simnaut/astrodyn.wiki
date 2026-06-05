@@ -43,11 +43,14 @@ surface are one system with one set of needs.
   process boundary, persistence, or time (replay).
 - **Host** — the program driving the simulation (the Bevy adapter, the arena
   runner, or third-party code).
-- **Environmental frame** — a frame whose per-step state is the evaluation of
-  a deterministic model at an epoch (ephemeris positions, RNP/IAU planet-fixed
-  rotations).
-- **Dynamic frame** — a frame whose state is the product of integration
-  (vehicle body frames).
+- **Integrated state** — frame state produced by integration (vehicle body
+  frames); authoritative, must be persisted to be recovered.
+- **Derived state** — frame state produced by evaluating a deterministic model
+  at an epoch (ephemeris positions, planet-rotation models); re-derivable from
+  model identity + epoch.
+- **Injected state** — frame state supplied directly by a caller or external
+  source (retargeted source positions, fixed orientations); not integrated and
+  not re-derivable.
 
 ---
 
@@ -368,21 +371,20 @@ pile of snapshots.
 *Verification:* Record→replay equivalence tests.
 *Trace:* #659 motivation ("persistence and replay").
 
-### RFS-605 Provenance distinguishability
-Exchanged or persisted frame state **shall** be distinguishable as to its
-origin: derived from a deterministic model evaluation (re-derivable from model
-identity + epoch), authoritative dynamic state (integration product), or
-externally supplied override.
+### RFS-605 State origin distinguishability
+Exchanged or persisted frame state **shall** be distinguishable by origin:
+**integrated**, **derived**, or **injected** (see Definitions).
 
-*Rationale:* Verified June 2026: the frame tree conflates model-evaluation
-caches (environmental frames), projections of authoritative body state
-(dynamic frames), and caller-supplied overrides (retargeted sources, fixed
-orientation matrices). A serialized snapshot that cannot distinguish these
-double-books state and leaves replay semantics ambiguous about which values
-are ground truth. JEOD's checkpoint philosophy (persist state + registry,
-regenerate derived structure) reflects the same need.
-*Verification:* Round-trip preserves provenance; replay reconstruction honors
-it.
+*Rationale:* Verified June 2026: production writes all three into one tree —
+body-frame writebacks (integrated), ephemeris and rotation-model evaluations
+(derived), caller-supplied retargets and fixed orientations (injected). Origin
+is a property of the state, not the frame: a model-driven node can also carry
+an injected override. A serialized form that cannot tell origins apart
+double-books integrated state (a tree node is a projection of body state
+owned elsewhere) and leaves replay ambiguous about which values are ground
+truth and which are reconstructible. JEOD's checkpoint philosophy reflects
+the same split: persist state, regenerate the derivable.
+*Verification:* Round-trip preserves origin; replay reconstruction honors it.
 *Trace:* June 2026 tree-write inventory (per-site classification of every
 production frame-tree write); JEOD checkpoint/restart model.
 
