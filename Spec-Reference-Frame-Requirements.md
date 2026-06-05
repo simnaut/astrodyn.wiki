@@ -462,31 +462,7 @@ membrane); JEOD_INV TS.01 discipline.
 
 ---
 
-## 9xx — Architecture, performance, usability
-
-### RFS-901 Engine independence
-The frame system **shall** be usable by any host. No engine-specific types
-(ECS components, scheduling primitives, engine math types) shall appear in its
-interfaces. Hosts include the Bevy adapter, the arena runner, and third-party
-code, as peers.
-
-*Rationale:* Engine independence is the project's founding design goal — the
-coupling JEOD carried to Trick is the mistake astrodyn exists to avoid.
-*Verification:* Dependency enforcement (`check_no_bypass_deps.sh`); a non-Bevy
-host (the runner) exercises the full capability.
-*Trace:* CLAUDE.md non-negotiables; [Strategy](./Strategy).
-
-### RFS-902 Storage-agnostic algebra
-The relative-state composition algorithm **shall** be definable once,
-independently of how a host stores frame data, so that multiple storage
-backends cannot diverge numerically.
-
-*Rationale:* Two backends exist today (arena tree, ECS hierarchy) and are
-verified to share one walk. A forked algorithm would diverge in exactly the
-ULP-sensitive ways incident #562 punished, and the divergence would be
-invisible until a parity test catches it.
-*Verification:* Cross-backend parity suite (`bevy_parity_*`).
-*Trace:* `FrameStorage` seam (existence proof, not prescription); #562.
+## 9xx — Performance and usability
 
 ### RFS-904 Hot-path cost discipline
 Identity, classification, and integrity checking **shall** be structured so
@@ -545,10 +521,17 @@ deliberately not duplicated as requirements in this spec:
 - **Workspace precision and safety** — f64-everywhere and
   `#![forbid(unsafe_code)]`: CLAUDE.md plus workspace lints
   (compiler-enforced).
+- **Engine independence and the three-layer architecture** — physics defined
+  once in engine-agnostic crates, hosts drive it, no engine types below the
+  adapter: CLAUDE.md non-negotiables, enforced by
+  `scripts/check_no_bypass_deps.sh` and the cross-host `bevy_parity_*` suite.
+  The frame-specific consequences (one composition algorithm across storage
+  backends; no ECS leakage into frame interfaces) follow from these; these are
+  natural rows for a future astrodyn-level architecture spec.
 
-(ID gaps in this draft — group 8xx, RFS-903, RFS-905 — correspond to early
-draft rows covering these rules, removed during review to avoid duplication;
-gaps left unallocated rather than renumbering mid-review.)
+(ID gaps in this draft — group 8xx, RFS-602, RFS-901/902, RFS-903/905 — are
+rows removed during review; see the change log. Gaps are left unallocated
+rather than renumbering mid-review.)
 
 ## Out of scope — design freedoms
 
@@ -601,4 +584,7 @@ design work.
   (two-tier severity was design leakage); RFS-602 (self-describing exchange)
   removed as mechanism rather than need — its substance is covered by
   RFS-201/301/603, the device preserved as design guidance under design
-  freedoms.
+  freedoms; RFS-901/902 (engine independence, storage-agnostic algebra)
+  removed as instantiations of the project-level architecture rules
+  (CLAUDE.md, `check_no_bypass_deps.sh`, `bevy_parity_*`) — candidates for a
+  future astrodyn-level architecture spec.
