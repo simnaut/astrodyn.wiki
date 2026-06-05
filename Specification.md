@@ -40,7 +40,8 @@ than against the previous design.
   **Verification** (kept implementation-neutral), and **Trace** (issues,
   JEOD_INV rows, incidents, prior art).
 - Changing a requirement is a project decision, not an edit: argue it in a
-  GitHub issue first and link the issue from the page's change log.
+  GitHub issue first and reference it in the wiki commit message. Spec pages
+  carry no change-log section — the wiki commit history is the changelog.
 - The above binds once a spec is **Accepted**. While a spec is in **Draft**
   (initial review), it is edited freely and IDs may still change.
 

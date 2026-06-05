@@ -57,55 +57,39 @@ surface are one system with one set of needs.
 ## 1xx — Frame algebra and kinematics
 
 ### RFS-101 Relative state between any two frames
-The system **shall** compute the full relative state (relative position,
-velocity, orientation, and angular velocity) between any two frames that share
-a common root.
+The system **shall** compute the full relative state — relative position,
+velocity, orientation, and angular velocity — between any two frames that
+share a common root, with all four carried as first-class data with documented
+meaning, such that a consumer can interpret a rotating frame without
+recomputing the model that produced it.
 
-*Rationale:* This is the foundational query of orbital dynamics. Every
-consumer — gravity, integration, frame switching, sensors, visualization —
-reduces to it. JEOD's entire RefFrame model is organized around this
-computation.
-*Verification:* Unit tests against direct composition; Tier 3 cross-validation
-against JEOD reference data.
-*Trace:* JEOD `ref_frame_compute_relative_state.cc`; JEOD_INV RF.01, RF.02.
+*Rationale:* The foundational query of orbital dynamics — every consumer
+(gravity, integration, frame switching, sensors, visualization) reduces to
+it — and full kinematics is part of the need, not an extra: velocity
+composition requires the angular-rate terms (ω×r), and conventions for them
+have produced real bugs when guessed (a 0.13 m/s ground-point velocity error
+from angular-velocity coordinates, caught in Tier 3 Bucket B work).
+*Verification:* Unit tests against direct composition, including non-zero
+rates and non-trivial rotations; Tier 3 cross-validation against JEOD
+reference data.
+*Trace:* JEOD `ref_frame_compute_relative_state.cc`; #659 R4; JEOD_INV RF.01,
+RF.02, RF.06, RF.07; [Common-Pitfalls](./Common-Pitfalls).
 
-### RFS-102 Full kinematics as first-class data
-Frame state **shall** carry translation, rotation, and both their rates
-(velocity, angular velocity) as first-class data with documented meaning, such
-that a consumer can interpret a rotating frame without recomputing the model
-that produced it.
+### RFS-103 Deterministic composition
+Every non-root frame **shall** have exactly one parent; relative state
+**shall** be computed along the unique path through the common ancestor; and
+equivalent decompositions of the same query — including composition through
+identity (degenerate) intermediate frames — **shall** yield bit-identical
+results.
 
-*Rationale:* Rotating frames (planet-fixed, body) are first-class in this
-domain, and velocity composition requires the angular-rate terms (ω×r).
-Conventions for these terms have already produced real bugs when guessed
-(planet-fixed angular velocity is expressed in planet-fixed coordinates, not
-rotated inertial — a 0.13 m/s ground-point velocity error was caught in Tier 3
-Bucket B work).
-*Verification:* Composition tests with non-zero rates and non-trivial
-rotations; convention documentation review.
-*Trace:* #659 R4; JEOD_INV RF.06, RF.07; [Common-Pitfalls](./Common-Pitfalls).
-
-### RFS-103 Unique composition path
-Every non-root frame **shall** have exactly one parent, and relative state
-**shall** be computed along the unique path through the common ancestor.
-
-*Rationale:* A multi-path (graph) topology makes results path-dependent at the
-floating-point level — two routes between the same frames differ by ULPs.
-Determinism, replay, and cross-host parity all require one answer.
+*Rationale:* Multiple paths or shape-dependent arithmetic make results
+path-dependent at the floating-point level. Determinism, replay, and
+cross-host parity require one answer: incident #562 — ~30 ULP body-position
+drift between a 1-hop and a 2-hop tree shape for the same physics — is the
+recorded cost of violating this, and hosts legitimately differ in tree shape.
 *Verification:* Structural (no operation can introduce a second parent);
-cycle-rejection negative tests.
-*Trace:* JEOD tree model; incident #562 (result sensitivity to walk shape).
-
-### RFS-104 Composition determinism through degenerate hops
-Composing through identity (degenerate) intermediate frames **shall not**
-perturb results at the f64 bit level: equivalent tree shapes yield
-bit-identical relative states.
-
-*Rationale:* Incident #562 — ~30 ULP body-position drift between a 1-hop and a
-2-hop tree shape for the same physics. Hosts legitimately differ in tree
-shape; parity between them must not depend on hop count.
-*Verification:* Bit-comparison tests across equivalent tree shapes.
-*Trace:* Issue #562; JEOD_INV RF.13.
+cycle-rejection negative tests; bit-comparison across equivalent tree shapes.
+*Trace:* JEOD tree model; issue #562; JEOD_INV RF.13.
 
 ### RFS-105 State-preserving restructure
 Moving a frame to a new parent (integration-frame switch, attach/detach)
@@ -119,7 +103,7 @@ event. JEOD models this explicitly (`RefFrame::transplant_node`,
 
 ---
 
-## 2xx — Conventions, canonical representations, time
+## 2xx — Conventions
 
 ### RFS-201 One pinned convention set
 The system **shall** define exactly one convention for interpreting frame
@@ -136,35 +120,6 @@ read-the-JEOD-source discipline for any ambiguity.
 *Trace:* JEOD_INV RF.06 (parent-coordinates), RF.07 (orientation convention);
 CLAUDE.md "JEOD Convention Rule".
 
-### RFS-202 Canonical representation, consistent derivations
-Where redundant representations of the same rotation coexist (e.g. quaternion
-and matrix), the system **shall** define which representation is canonical for
-a given state and **shall** guarantee that no consumer ever observes mutually
-inconsistent representations of one rotation.
-
-*Rationale:* Stale-cache divergence between redundant forms is undetectable
-downstream. Note the need is per-state, not global: production legitimately
-contains both quaternion-canonical states (typed path) and matrix-canonical
-states (rotation-model kernels whose matrix is the source of truth), and a
-correct design must honor both without letting them drift.
-*Verification:* Consistency checks at boundaries; round-trip tests covering
-both canonicity regimes.
-*Trace:* JEOD_INV RF.04; `sync_pfix_rotation` (matrix-canonical writer);
-June 2026 verification of the dual-regime reality.
-
-### RFS-203 Epoch association and staleness detectability
-A time validity (epoch) **shall** be associable with frame state, and a
-consumer **shall** be able to detect mixed-epoch or stale frame data when
-frames are exchanged, persisted, or composed from multiple sources.
-
-*Rationale:* JEOD stamps every frame with `update_time`. Inside one process
-the scheduler guarantees coherence; across a process boundary or a recording,
-the data must carry its own time meaning or staleness becomes silently wrong
-physics.
-*Verification:* Exchange tests where a deliberately stale node is detected and
-surfaced.
-*Trace:* JEOD `RefFrame::update_time`; #659 R4/R5 motivation.
-
 ---
 
 ## 3xx — Failure behavior and integrity
@@ -174,32 +129,25 @@ Frame misuse — combining quantities expressed in different frames, applying a
 transform to a quantity in the wrong frame, or interpreting state under a
 wrong frame label — **shall** be prevented at build time where the
 representation permits, and otherwise detected at the operation boundary with
-a loud failure. In no case shall misuse pass silently.
+a loud failure. In particular, any operation that ascribes a specific frame
+interpretation to stored or exchanged frame data **shall** validate that claim
+against recorded identity rather than rely on caller assertion. In no case
+shall misuse pass silently.
 
 *Rationale:* This bug class compiles, runs, passes trivial tests, and produces
 wrong answers at scale. Recorded incidents: 11,668 km (guessed periapsis
 convention), 54.8° attitude error (caught only by full-state cross-validation,
 #618), 0.13 m/s NED velocity (wrong angular-velocity coordinates). The
 compile-time checking that exists today is a load-bearing guardrail
-([Audit-2026-05](./Audit-2026-05)) and shall not regress in any redesign.
-*Verification:* compile-fail test suite; `#[should_panic]` negative tests for
-runtime boundaries.
+([Audit-2026-05](./Audit-2026-05)) and shall not regress in any redesign; the
+known runtime gap (#659 R6) is recovery-by-caller-assertion at the
+typed↔runtime boundary, where one wrong type parameter silently mislabels
+physics.
+*Verification:* compile-fail test suite; `#[should_panic]` negative tests at
+runtime boundaries — a mismatched interpretation claim fails loudly, naming
+both the claimed and the recorded identity.
 *Trace:* CLAUDE.md "Fail Loudly" and "JEOD Convention Rule"; JEOD_INV TS.01;
-incidents above; #659 R6.
-
-### RFS-302 Checked reinterpretation of stored data
-Any operation that ascribes a specific frame interpretation to stored or
-exchanged frame data **shall** validate that claim against recorded identity,
-rather than relying on caller assertion.
-
-*Rationale:* The known gap in the current system (#659 baseline): recovery of
-a typed view from untyped storage is a caller assertion with no runtime check,
-so one wrong type parameter silently mislabels physics. Fail-Loudly demands
-the claim be witnessed, not trusted.
-*Verification:* Negative tests — a mismatched interpretation claim fails
-loudly, naming both the claimed and the recorded identity.
-*Trace:* #659 R6; current `from_untyped_unchecked` / `get_state_typed`
-caller-asserts baseline.
+#659 R6; incidents above.
 
 ### RFS-303 Unresolved references detectable, never silently resolved
 A reference to a frame that is missing, not yet present, or stale **shall** be
@@ -221,59 +169,46 @@ JEOD's null-lookup vs hard-fail split is design precedent, not a requirement.
 
 ### RFS-304 Structural and semantic integrity by construction
 The system **shall** reject, at the point of introduction and with named
-diagnostics: cycles, duplicate frame identities, references that would span
-disconnected structures without declaration, and semantically invalid
-structure — in particular, only non-rotating (inertial-class) frames are
-eligible to serve as a tree root or as an integration frame.
+diagnostics: cycles; duplicate frame identities; references that would span
+disconnected structures without declaration; structure that violates frame
+semantics — only non-rotating (inertial-class) frames are eligible to serve as
+a tree root or as an integration frame; and classification claims that
+contradict the frame's state (e.g. an inertial classification with non-zero
+angular rate).
 
 *Rationale:* The root/integration constraint is JEOD's own (only
 planet-centered-inertial and barycenter-inertial frames may root the tree or
 host integration); integrating in a rotating frame without the corresponding
-fictitious-force treatment is silently wrong physics.
-*Verification:* Negative construction tests for each rejected condition.
-*Trace:* JEOD `ephem_ref_frame` constraints; JEOD_INV RF.01/RF.02; #659 R8.
-
-### RFS-305 Classification–state consistency checkable
-Where a frame's classification implies kinematic properties (e.g. an inertial
-classification implies zero angular rate), the system **shall** be able to
-check the claim against the frame's state and fail loudly on contradiction.
-
-*Rationale:* Classification is producer-supplied metadata. An external
-producer mislabeling a rotating frame as inertial would silently defeat every
-consumer that reasons from classification (RFS-501). The claim is mechanically
-checkable; an unchecked checkable claim is a silent failure waiting.
-*Verification:* Validation tests with deliberately inconsistent
-classification/state.
-*Trace:* June 2026 design exploration; #659 R3 discussion.
+fictitious-force treatment is silently wrong physics. Classification is
+producer-supplied metadata: where it implies mechanically checkable kinematic
+properties, an unchecked contradiction silently defeats every consumer that
+reasons from it (RFS-501).
+*Verification:* Negative construction tests for each rejected condition,
+including deliberately inconsistent classification/state.
+*Trace:* JEOD `ephem_ref_frame` constraints; JEOD_INV RF.01/RF.02; #659 R3,
+R8.
 
 ---
 
 ## 4xx — Identity and resolution
 
 ### RFS-401 Stable frame identity
-Every frame **shall** carry a stable, comparable identity that is independent
-of its storage position and of any compile-time representation, and that
-consumers can hold and later resolve.
+Every frame **shall** carry a stable, comparable identity — independent of its
+storage position and of any compile-time representation — that consumers can
+hold and later resolve, including across process boundaries and persistence,
+without sharing the producer's code.
 
 *Rationale:* Positional handles (arena indices) and conventional labels (name
 strings) are not identity. The codebase has organically grown at least seven
 partial identity mechanisms (arena ids, dotted names, host-generic source ids,
 builder handle newtypes, branded indices, …) — evidence that the primitive is
-missing and being locally re-invented.
-*Verification:* Identity survives storage reorganization; resolution
-round-trips.
-*Trace:* #659 R1; June 2026 identity-mechanism inventory.
-
-### RFS-402 Identity agreement across boundaries
-Frame identity **shall** be meaningful across process boundaries and through
-persistence: two parties exchanging frame data **shall** agree on which frame
-is which without sharing code.
-
-*Rationale:* The motivating consumers of #659 — separate producer/consumer
-processes, persistence and replay, downstream tooling — all reduce to identity
-that survives leaving the producer's address space.
-*Verification:* Cross-process / persisted round-trip tests.
-*Trace:* #659 R1, R5.
+missing and being locally re-invented — and the motivating consumers of #659
+(separate producer/consumer processes, persistence and replay, downstream
+tooling) all reduce to identity that survives leaving the producer's address
+space.
+*Verification:* Identity survives storage reorganization; cross-process /
+persisted resolution round-trips.
+*Trace:* #659 R1, R5; June 2026 identity-mechanism inventory.
 
 ### RFS-403 Recoverable relationships
 The from/to relationship of any transform or relative state **shall** be
@@ -285,48 +220,29 @@ itself to travel.
 *Verification:* Round-trip of relationship records with endpoints intact.
 *Trace:* #659 R2.
 
-### RFS-404 No silent aliasing or impersonation
-Identities minted by independent producers **shall not** silently alias one
-another, and an externally supplied frame **shall not** be able to assume the
-identity of a locally defined frame.
-
-*Rationale:* The two canonical field failures of runtime frame systems: ROS
-tf2's multiple-publisher tree corruption (silent aliasing), and the id
-hijacking that SPICE prevents by resolving built-in frames before any
-kernel-defined frame. Both produce silent wrong physics; both are structural
-properties a design must guarantee, not document.
-*Verification:* Merge-collision tests (loud rejection); impersonation negative
-tests.
-*Trace:* #659 R1 (multi-source); prior-art audit (tf2, SPICE), June 2026.
-
 ---
 
 ## 5xx — Classification
 
-### RFS-501 Semantically sufficient classification
+### RFS-501 Semantically sufficient, extensible classification
 Runtime classification **shall** be expressive enough for a consumer to reason
 about the frame semantics it depends on — at minimum: rotating vs
 non-rotating, root/integration eligibility, planet-anchored vs
-vehicle-anchored, and body-frame role — and **shall** at least distinguish the
-categories JEOD's runtime model distinguishes.
+vehicle-anchored, and body-frame role — **shall** at least distinguish the
+categories JEOD's runtime model distinguishes, and **shall** admit new
+categories without breaking existing consumers.
 
 *Rationale:* #659 R3 names the current three-variant kind a floor, not a
 ceiling. JEOD's runtime taxonomy distinguishes planet-centered inertial,
 barycenter inertial, planet-fixed, alt-inertial/alt-pfix, and body
 core/composite/structure/point roles — consumers of a runtime layer need at
-least that resolution to interpret frames without compile-time types.
-*Verification:* Coverage review of classification against the JEOD taxonomy.
-*Trace:* #659 R3; JEOD `EphemerisRefFrame` flavors, `BodyRefFrame` roles.
-
-### RFS-502 Extensible classification
-It **shall** be possible to add new classification categories without breaking
-existing consumers.
-
-*Rationale:* astrodyn is young; foreseeable additions (barycenter frames,
-switch frames, new orbit-relative frames) must not invalidate deployed
-consumers. SPICE added frame classes over decades under the same constraint.
-*Verification:* Compatibility tests across classification versions.
-*Trace:* #659 R3 ("floor, not a ceiling"); prior-art audit.
+least that resolution to interpret frames without compile-time types. And
+astrodyn is young: foreseeable additions must not invalidate deployed
+consumers (SPICE added frame classes over decades under the same constraint).
+*Verification:* Coverage review against the JEOD taxonomy; compatibility tests
+across classification versions.
+*Trace:* #659 R3; JEOD `EphemerisRefFrame` flavors, `BodyRefFrame` roles;
+prior-art audit.
 
 ---
 
@@ -334,18 +250,20 @@ consumers. SPICE added frame classes over decades under the same constraint.
 
 ### RFS-601 Lossless round-trip
 The runtime representation — topology, identity, classification, per-frame
-state, and epochs — **shall** round-trip losslessly through a serialized form.
-Canonical numeric fields **shall** round-trip bit-exactly; derived/cached
-forms **shall** be reconstructed consistently with the canonical fields
-(RFS-202).
+state, and epochs — **shall** round-trip losslessly through a serialized form,
+including as an ordered sequence of states across epochs (a recorded run) with
+frame identity unambiguous across the whole sequence. Canonical numeric fields
+**shall** round-trip bit-exactly; derived/cached forms **shall** be
+reconstructed consistently with the canonical fields.
 
 *Rationale:* Replay and cross-validation lose their meaning at ULP drift (the
-#562 lesson, applied to persistence). "Approximately restored" is not
-restoration; the precision of this guarantee must be stated in terms of which
-fields are canonical.
+#562 lesson, applied to persistence) — "approximately restored" is not
+restoration — and identity stability over time is what makes a recorded
+sequence a replayable run rather than a pile of snapshots. The precision of
+this guarantee must be stated in terms of which fields are canonical.
 *Verification:* Full-entropy round-trip property tests asserting bit equality
-on canonical fields.
-*Trace:* #659 R5; incident #562.
+on canonical fields; record→replay equivalence tests.
+*Trace:* #659 R5 and motivation ("persistence and replay"); incident #562.
 
 ### RFS-603 Consumer independence
 A read-only consumer (renderer, logger, analyzer) **shall** be able to
@@ -360,61 +278,56 @@ contract.
 the documented form alone.
 *Trace:* #659 motivation; engine-independence non-negotiable.
 
-### RFS-604 Replay representability
-A recorded run — frame states across a sequence of epochs — **shall** be
-representable and reconstructible in order, with frame identity unambiguous
-across the whole sequence.
+### RFS-605 Boundary-crossing state metadata: epoch and origin
+Frame state that is exchanged, persisted, or composed from multiple sources
+**shall** carry interpretable metadata: an associable time validity
+(**epoch** — when), and its **origin** — **integrated**, **derived**, or
+**injected** (see Definitions) — with mixed-epoch or stale data detectable by
+consumers and origins distinguishable.
 
-*Rationale:* Persistence and replay are first-class consumers in #659.
-Identity stability over time is what makes a series a series rather than a
-pile of snapshots.
-*Verification:* Record→replay equivalence tests.
-*Trace:* #659 motivation ("persistence and replay").
-
-### RFS-605 State origin distinguishability
-Exchanged or persisted frame state **shall** be distinguishable by origin:
-**integrated**, **derived**, or **injected** (see Definitions).
-
-*Rationale:* Verified June 2026: production writes all three into one tree —
+*Rationale:* Inside one process the scheduler guarantees time coherence;
+across a boundary the data must carry its own time meaning or staleness
+becomes silently wrong physics (JEOD stamps every frame with `update_time`).
+On origin, verified June 2026: production writes all three into one tree —
 body-frame writebacks (integrated), ephemeris and rotation-model evaluations
-(derived), caller-supplied retargets and fixed orientations (injected). Origin
-is a property of the state, not the frame: a model-driven node can also carry
-an injected override. A serialized form that cannot tell origins apart
-double-books integrated state (a tree node is a projection of body state
-owned elsewhere) and leaves replay ambiguous about which values are ground
-truth and which are reconstructible. JEOD's checkpoint philosophy reflects
-the same split: persist state, regenerate the derivable.
-*Verification:* Round-trip preserves origin; replay reconstruction honors it.
-*Trace:* June 2026 tree-write inventory (per-site classification of every
-production frame-tree write); JEOD checkpoint/restart model.
+(derived), caller-supplied retargets and fixed orientations (injected) — and
+origin is a property of the state, not the frame: a model-driven node can
+also carry an injected override. A serialized form that cannot tell origins
+apart double-books integrated state (a tree node is a projection of body
+state owned elsewhere) and leaves replay ambiguous about which values are
+ground truth and which are reconstructible. JEOD's checkpoint philosophy
+reflects the same split: persist state, regenerate the derivable.
+*Verification:* Exchange tests where stale/mixed-epoch data is detected and
+surfaced; round-trip preserves origin; replay reconstruction honors it.
+*Trace:* JEOD `RefFrame::update_time`; #659 R4, R5; June 2026 tree-write
+inventory; JEOD checkpoint/restart model.
 
 ---
 
 ## 7xx — Multi-source composition and runtime definition
 
-### RFS-701 Multi-source composability
+### RFS-701 Multi-source composition is sound
 Frames contributed by independent producers **shall** be composable into one
-resolvable structure.
+resolvable structure. Identities minted by independent producers **shall not**
+silently alias one another, and an externally supplied frame **shall not** be
+able to assume the identity of a locally defined frame. A kinematic
+relationship across a producer boundary **shall** exist only by explicit
+declaration; a query spanning sources with no declared relationship **shall**
+fail loudly rather than return a silently disconnected, aliased, or inferred
+result.
 
 *Rationale:* #659's motivating consumer: several producers contributing frames
-into one tree (e.g. a visualization host merging feeds).
-*Verification:* Merge tests across independently produced frame sets.
-*Trace:* #659 motivation ("multi-source composition").
-
-### RFS-702 Cross-source relationships are explicit
-A kinematic relationship across a producer boundary **shall** exist only by
-explicit declaration. A query spanning sources with no declared relationship
-**shall** fail loudly rather than return a silently disconnected, aliased, or
-inferred result.
-
-*Rationale:* tf2's silent-topology-corruption failure mode arises exactly from
-inferring topology from independently published data. Equivalence between
-"their Earth-fixed" and "our Earth-fixed" is a physical claim only the host
-can make; the system must demand the claim, not guess it.
-*Verification:* Negative tests: undeclared cross-source query → loud,
-diagnostic failure.
-*Trace:* prior-art audit (tf2); June 2026 judging (named the implicit-graft
-hazard).
+into one tree. The canonical field failures of runtime frame systems live
+exactly here — ROS tf2's multiple-publisher tree corruption (silent aliasing;
+topology inferred from independently published data) and the id hijacking
+SPICE prevents by resolving built-in frames before any kernel-defined frame.
+Equivalence between "their Earth-fixed" and "our Earth-fixed" is a physical
+claim only the host can make; the system must demand the claim, not guess it.
+*Verification:* Merge tests across independently produced frame sets;
+merge-collision and impersonation negative tests; undeclared cross-source
+query → loud, diagnostic failure.
+*Trace:* #659 motivation ("multi-source composition") and R1; prior-art audit
+(tf2, SPICE); June 2026 judging (named the implicit-graft hazard).
 
 ### RFS-703 Runtime-definable frames
 Frames unknown at build time **shall** be fully representable — identity,
@@ -428,54 +341,34 @@ external vehicles, site frames defined in config or over the wire).
 relative-state queries and exchange round-trips.
 *Trace:* #659 R7.
 
-### RFS-704 Lossless static↔runtime correspondence
+### RFS-704 Lossless, guarantee-preserving static↔runtime correspondence
 Producers computing with statically-defined frames **shall** be able to
 publish into the runtime representation without losing identity or
 relationship information, and — where the target is a statically-defined
-frame — recover a statically-checked view, subject to RFS-302 validation.
-
-*Rationale:* #659 R6: the gap currently bridged by hand. Erasure must be
-total and lossless so that recovery can be checked at all.
-*Verification:* Publish→recover round-trip tests; checked-recovery negative
-tests (RFS-302).
-*Trace:* #659 R6.
-
-### RFS-705 Guarantee preservation under extension
-Admitting runtime-defined frames **shall not** weaken the guarantees of
+frame — recover a statically-checked view, validated per RFS-301. Admitting
+runtime-defined frames **shall not** weaken the guarantees of
 statically-defined ones: no runtime-defined frame shall be granted the checked
 interpretation of a statically-defined frame, and code paths operating purely
 on statically-defined frames shall retain their build-time guarantees
 unchanged.
 
-*Rationale:* Extension must be sound, not merely expressive. If runtime data
-could masquerade as a statically-checked quantity, every compile-time
-guarantee in the system would become advisory. This requirement makes the
-"membrane" between the two regimes a permanent property of the system rather
-than a feature of one design.
-*Verification:* Negative tests (runtime-defined frame refused static
-interpretation); the compile-fail suite holds unchanged across the feature's
-introduction.
-*Trace:* #659 R6/R7 jointly; June 2026 design discussion (typed↔runtime
+*Rationale:* #659 R6: the gap currently bridged by hand — erasure must be
+total and lossless so that recovery can be checked at all. And extension must
+be sound, not merely expressive: if runtime data could masquerade as a
+statically-checked quantity, every compile-time guarantee in the system would
+become advisory. This makes the "membrane" between the two regimes a
+permanent property of the system rather than a feature of one design.
+*Verification:* Publish→recover round-trip tests; checked-recovery negative
+tests; runtime-defined frame refused static interpretation; the compile-fail
+suite holds unchanged across the feature's introduction.
+*Trace:* #659 R6, R7 jointly; June 2026 design discussion (typed↔runtime
 membrane); JEOD_INV TS.01 discipline.
 
 ---
 
 ---
 
-## 9xx — Performance and usability
-
-### RFS-904 Hot-path cost discipline
-Identity, classification, and integrity checking **shall** be structured so
-that steady-state per-step frame computation is not measurably regressed.
-Checks may concentrate at construction, exchange, and reinterpretation
-boundaries.
-
-*Rationale:* Relative-state walks are the inner loop of every simulation step.
-A correctness layer that taxes the inner loop will be bypassed under pressure,
-which is worse than not having it — guarantees must be affordable to be real.
-*Verification:* Performance microbenchmarks (`perf-microbench` CI lane)
-before/after any frame-layer change.
-*Trace:* CI benchmark lane; June 2026 design risk notes.
+## 9xx — Usability
 
 ### RFS-906 Common-case simplicity
 Mission code composing standard scenarios (defining vehicles, reading states)
@@ -492,19 +385,6 @@ rather than by accident through future redesigns.
 frame-machinery ceremony; review against them.
 *Trace:* June 2026 ergonomics analysis; `typed_mission.rs` /
 `multi_body_scenario.rs` examples.
-
-### RFS-907 Domain-language diagnostics
-Frame errors — at build time or runtime — **shall** be expressed in physics
-language: naming the frames involved, the convention violated, and the
-expected-vs-actual relationship.
-
-*Rationale:* A frame error that names memory layout or generic bounds instead
-of frames does not get fixed correctly. The project already invests in
-physics-language compile diagnostics; runtime failures owe the same standard.
-*Verification:* Review of compile-fail expectations and panic-message
-assertions in negative tests.
-*Trace:* [Type-System](./Type-System) diagnostics culture; CLAUDE.md
-Fail-Loudly message patterns.
 
 ---
 
@@ -528,10 +408,15 @@ deliberately not duplicated as requirements in this spec:
   The frame-specific consequences (one composition algorithm across storage
   backends; no ECS leakage into frame interfaces) follow from these; these are
   natural rows for a future astrodyn-level architecture spec.
+- **Diagnostic quality** — failures name the broken invariant, the offending
+  input, and what to change, in domain language: CLAUDE.md Fail-Loudly message
+  patterns; the compile-time diagnostics culture is documented in
+  [Type-System](./Type-System).
 
-(ID gaps in this draft — group 8xx, RFS-602, RFS-901/902, RFS-903/905 — are
-rows removed during review; see the change log. Gaps are left unallocated
-rather than renumbering mid-review.)
+(ID gaps in this draft are rows removed or merged during review — see the
+wiki commit history for each removal’s rationale. Gaps stay unallocated
+rather than renumbering mid-review; a single renumber can happen at
+acceptance.)
 
 ## Out of scope — design freedoms
 
@@ -561,30 +446,11 @@ the requirements above may choose freely:
   all frames every step). Not a present need; revisit if frame-count scaling
   demands it.
 - Time-buffered, interpolating transform queries (tf2-style). Not a present
-  need; replay (RFS-604) is the recorded-sequence form of the requirement.
-
-## Current gaps (snapshot, 2026-06)
-
-Non-normative orientation for readers; the requirements above are the durable
-content. As of `0f78ef9`: groups 1xx/2xx/9xx are largely satisfied by the
-existing typed facade + frame tree (epoch association RFS-203 excepted);
-RFS-302 (checked reinterpretation), 4xx (identity), RFS-501 (classification
-breadth), 6xx (exchange — no serialization exists), and 7xx (multi-source,
-runtime definition) are the open ground motivating issue
-[#659](https://github.com/simnaut/astrodyn/issues/659) and its follow-on
-design work.
-
-## Change log
-
-- **2026-06-05** — Initial draft, under review. Sources: issue #659, June 2026
-  design exploration and verification, JEOD v5.4 source audit, project
-  incident history. During review: rules already owned and enforced elsewhere
-  (JEOD fidelity, workspace precision/safety lints) removed as requirements
-  and consolidated under "Not restated here"; RFS-303 rewritten to outcomes
-  (two-tier severity was design leakage); RFS-602 (self-describing exchange)
-  removed as mechanism rather than need — its substance is covered by
-  RFS-201/301/603, the device preserved as design guidance under design
-  freedoms; RFS-901/902 (engine independence, storage-agnostic algebra)
-  removed as instantiations of the project-level architecture rules
-  (CLAUDE.md, `check_no_bypass_deps.sh`, `bevy_parity_*`) — candidates for a
-  future astrodyn-level architecture spec.
+  need; replay (RFS-601) is the recorded-sequence form of the requirement.
+- Where correctness checks live relative to the hot path. Design guidance
+  (ex-RFS-904): the per-step relative-state walk is the inner loop of every
+  simulation; concentrate identity/classification/integrity checking at
+  construction, exchange, and reinterpretation boundaries so guarantees stay
+  affordable — a correctness layer that taxes the inner loop gets bypassed
+  under pressure, which is worse than not having it. Benchmark before/after
+  any frame-layer change (`perf-microbench` CI lane).

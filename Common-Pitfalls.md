@@ -21,6 +21,18 @@ critical four live inline in `CLAUDE.md`; this page is the full catalog.
 - **JEOD uses left-transformation quaternions** (`r' = q r q*`). Many
   references use right-transformation. Getting this wrong produces the
   transpose rotation.
+- **Two rotation-canonicity regimes coexist in production.** RF.04 declares
+  `q_parent_this` canonical with `t_parent_this` a derived cache, and the
+  typed boundary re-derives the matrix from the quaternion. But
+  rotation-model writers are *matrix*-canonical: `sync_pfix_rotation` stores
+  the RNP/IAU matrix verbatim and derives `q` from it, and
+  `FrameTransform::from_matrix` exists precisely to avoid quaternion
+  round-trip drift in kernel matrices. Consequence: rebuilding a matrix from
+  the quaternion (e.g. a serialization path that drops the matrix) yields a
+  matrix *consistent with* `q` but not bit-identical to a directly-set one —
+  ULP-level drift of exactly the kind issue #562 punished. When persisting or
+  reconstructing rotation state, honor which representation was canonical at
+  the write site.
 
 ## Mass properties
 
