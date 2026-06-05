@@ -344,19 +344,6 @@ fields are canonical.
 on canonical fields.
 *Trace:* #659 R5; incident #562.
 
-### RFS-602 Self-describing exchange
-A serialized form **shall** identify its schema version and the conventions
-under which its numbers are to be interpreted, sufficiently for a consumer to
-validate compatibility *before* interpreting any state.
-
-*Rationale:* The only structural defense against producer/consumer convention
-drift — the cross-process form of the JEOD Convention Rule. Without it, a
-convention change upstream is silently misread downstream, the exact failure
-mode RFS-301 forbids in-process.
-*Verification:* A document with mismatched conventions/version is rejected
-loudly, never partially interpreted.
-*Trace:* June 2026 design exploration; CCSDS/SANA registry practice.
-
 ### RFS-603 Consumer independence
 A read-only consumer (renderer, logger, analyzer) **shall** be able to
 interpret the serialized form without the producer's code and without the
@@ -569,8 +556,12 @@ the requirements above may choose freely:
 - Identity representation (integers, strings, structured values) and any
   namespace/allocation scheme.
 - Storage layout (arena, ECS, registry, hybrid) and indexing.
-- Serialization format and encoding (text/binary), beyond what RFS-601/602
-  require of the result.
+- Serialization format and encoding (text/binary), beyond what RFS-601
+  requires of the result. A self-describing form — schema version and
+  conventions carried in-band, CCSDS-style, validated before any state is
+  interpreted — is a recommended design device for honoring RFS-201/RFS-301/
+  RFS-603 across process boundaries; recorded here as design guidance, not a
+  requirement.
 - API shapes, type-system mechanics, trait design, crate placement.
 - Eager vs lazy evaluation strategy. Unconstrained by this spec — but note
   (June 2026 verification, recorded here so it is not re-litigated from
@@ -604,4 +595,8 @@ design work.
   design exploration and verification, JEOD v5.4 source audit, project
   incident history. During review: rules already owned and enforced elsewhere
   (JEOD fidelity, workspace precision/safety lints) removed as requirements
-  and consolidated under "Not restated here".
+  and consolidated under "Not restated here"; RFS-303 rewritten to outcomes
+  (two-tier severity was design leakage); RFS-602 (self-describing exchange)
+  removed as mechanism rather than need — its substance is covered by
+  RFS-201/301/603, the device preserved as design guidance under design
+  freedoms.
