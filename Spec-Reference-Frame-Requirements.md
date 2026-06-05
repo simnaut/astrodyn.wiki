@@ -1,7 +1,9 @@
 # Reference Frame System — High-Level Software Requirements
 
-*Status: Active. Last updated 2026-06-05 (see change log), grounded against
-the codebase at `0f78ef9`.*
+*Status: Draft — under initial review. 2026-06-05, grounded against the
+codebase at `0f78ef9`. While in Draft, the document is edited freely; the
+ID-stability and issue-first change conventions on
+[Specification](./Specification) bind once it is accepted.*
 
 *Provenance: distilled from issue
 [#659](https://github.com/simnaut/astrodyn/issues/659) (runtime-layer
@@ -464,20 +466,6 @@ membrane); JEOD_INV TS.01 discipline.
 
 ---
 
-## 8xx — JEOD fidelity (withdrawn)
-
-*RFS-801 (JEOD parity), RFS-802 (staged-update semantics), and RFS-803
-(invariant traceability) were withdrawn on 2026-06-05: each was motivated
-entirely by the JEOD-fidelity obligation, which is already captured and
-enforced elsewhere — Tier 3 cross-validation as definition of done and
-computational independence (CLAUDE.md non-negotiables, CI), and the JEOD
-invariant catalog
-([docs/JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md),
-consistency-checked by `tests/invariant_coverage.rs`). Per the
-[Specification conventions](./Specification), the IDs remain reserved and are
-not reused. One non-obvious conclusion from RFS-802 (eager-vs-lazy evaluation
-and parity) is preserved as a note in the design-freedoms section below.*
-
 ---
 
 ## 9xx — Architecture, performance, usability
@@ -506,15 +494,6 @@ invisible until a parity test catches it.
 *Verification:* Cross-backend parity suite (`bevy_parity_*`).
 *Trace:* `FrameStorage` seam (existence proof, not prescription); #562.
 
-### RFS-903 Precision
-All frame state and frame algebra **shall** use f64 throughout; no narrowing
-conversion shall appear in any frame-state path.
-
-*Rationale:* Orbital dynamics at f32 loses meters at LEO radii; the workspace
-denies the relevant lossy casts for this reason.
-*Verification:* Workspace lints (`cast_precision_loss`, etc.); review.
-*Trace:* CLAUDE.md "f64 everywhere".
-
 ### RFS-904 Hot-path cost discipline
 Identity, classification, and integrity checking **shall** be structured so
 that steady-state per-step frame computation is not measurably regressed.
@@ -527,13 +506,6 @@ which is worse than not having it — guarantees must be affordable to be real.
 *Verification:* Performance microbenchmarks (`perf-microbench` CI lane)
 before/after any frame-layer change.
 *Trace:* CI benchmark lane; June 2026 design risk notes.
-
-### RFS-905 Memory safety
-The frame system **shall** contain no unsafe code.
-
-*Rationale:* Workspace-wide `#![forbid(unsafe_code)]` discipline.
-*Verification:* Compiler-enforced.
-*Trace:* CLAUDE.md lints.
 
 ### RFS-906 Common-case simplicity
 Mission code composing standard scenarios (defining vehicles, reading states)
@@ -565,6 +537,24 @@ assertions in negative tests.
 Fail-Loudly message patterns.
 
 ---
+
+## Not restated here
+
+Rules that bind the frame system but are owned and enforced elsewhere are
+deliberately not duplicated as requirements in this spec:
+
+- **JEOD fidelity** — parity with JEOD v5.4 as definition of done,
+  computational independence, staged-update semantics, and invariant
+  traceability: CLAUDE.md non-negotiables, the Tier 3 CI suite, and
+  [docs/JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md)
+  (consistency-checked by `tests/invariant_coverage.rs`).
+- **Workspace precision and safety** — f64-everywhere and
+  `#![forbid(unsafe_code)]`: CLAUDE.md plus workspace lints
+  (compiler-enforced).
+
+(ID gaps in this draft — group 8xx, RFS-903, RFS-905 — correspond to early
+draft rows covering these rules, removed during review to avoid duplication;
+gaps left unallocated rather than renumbering mid-review.)
 
 ## Out of scope — design freedoms
 
@@ -605,12 +595,8 @@ design work.
 
 ## Change log
 
-- **2026-06-05** — RFS-801…RFS-803 (group 8xx, JEOD fidelity) withdrawn:
-  motivated entirely by the JEOD-fidelity obligation, which is already
-  captured and enforced via CLAUDE.md non-negotiables, Tier 3 CI, and the
-  JEOD_INV catalog + `invariant_coverage.rs`. RFS-802's eager-vs-lazy
-  conclusion preserved non-normatively under design freedoms. IDs reserved,
-  not reused.
-- **2026-06-05** — Initial issue. RFS-101 … RFS-907. Sources: issue #659, June
-  2026 design exploration and verification, JEOD v5.4 source audit, project
-  incident history.
+- **2026-06-05** — Initial draft, under review. Sources: issue #659, June 2026
+  design exploration and verification, JEOD v5.4 source audit, project
+  incident history. During review: rules already owned and enforced elsewhere
+  (JEOD fidelity, workspace precision/safety lints) removed as requirements
+  and consolidated under "Not restated here".

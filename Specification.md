@@ -41,9 +41,11 @@ than against the previous design.
   JEOD_INV rows, incidents, prior art).
 - Changing a requirement is a project decision, not an edit: argue it in a
   GitHub issue first and link the issue from the page's change log.
+- The above binds once a spec is **Accepted**. While a spec is in **Draft**
+  (initial review), it is edited freely and IDs may still change.
 
 ## Index
 
 | Spec | System | Status |
 |---|---|---|
-| [Spec-Reference-Frame-Requirements](./Spec-Reference-Frame-Requirements) | Reference frame system (typed facade + runtime layer + exchange) | Active |
+| [Spec-Reference-Frame-Requirements](./Spec-Reference-Frame-Requirements) | Reference frame system (typed facade + runtime layer + exchange) | Draft — under review |
