@@ -1,7 +1,7 @@
 # Reference Frame System — High-Level Software Requirements
 
-*Status: Active. Last updated 2026-06-05 (initial issue), grounded against the
-codebase at `0f78ef9`.*
+*Status: Active. Last updated 2026-06-05 (see change log), grounded against
+the codebase at `0f78ef9`.*
 
 *Provenance: distilled from issue
 [#659](https://github.com/simnaut/astrodyn/issues/659) (runtime-layer
@@ -464,52 +464,19 @@ membrane); JEOD_INV TS.01 discipline.
 
 ---
 
-## 8xx — JEOD fidelity
+## 8xx — JEOD fidelity (withdrawn)
 
-### RFS-801 JEOD parity
-Frame algebra **shall** reproduce JEOD v5.4 reference behavior, validated
-against JEOD reference data within established Tier 3 tolerances. Missing
-behavior is ported from JEOD source, never approximated; JEOD outputs are
-never inputs to production computation.
-
-*Rationale:* Cross-validation against JEOD is the project's definition of
-done; computational independence is a non-negotiable.
-*Verification:* Tier 3 suite; parity-superset invariant.
-*Trace:* CLAUDE.md non-negotiables; [JEOD-Capability-Matrix](./JEOD-Capability-Matrix).
-
-### RFS-802 Staged-update semantics preserved
-The frame system **shall** support the staged, snapshot-per-step update model
-that JEOD parity requires — including JEOD's deliberate within-step staleness
-semantics (step-start snapshots consumed by integration sub-stages;
-scheduled-cadence model refreshes; one-tick-stale kinematic propagation) — and
-**shall not** impose an evaluation model that changes these observable
-semantics while JEOD parity remains the definition of done.
-
-*Rationale:* Verified June 2026: the integrator deliberately consumes
-step-frozen planet-fixed rotations and interpolated source positions across
-RK4 sub-stages, matching JEOD; the RNP cadence cache reuses
-precession/nutation from an earlier refresh epoch (PF.06). A
-query-at-actual-epoch (lazy/provider) evaluation model — however elegant in
-systems without a parity obligation (SPICE, Orekit, ANISE) — would change
-accelerations beyond Tier 3 tolerances (~µm-level). This requirement records
-*why* that design family is currently out of bounds, so the conclusion is not
-re-litigated from scratch each redesign. If the parity obligation is ever
-relaxed, this requirement is the one to revisit first.
-*Verification:* Tier 3 suite (any violation surfaces as cross-validation
-drift).
-*Trace:* June 2026 provider-model verification; JEOD_INV PF.06, DM.13.
-
-### RFS-803 Invariant traceability
-Every JEOD invariant the frame system enforces (or knowingly diverges from)
-**shall** be cataloged and source-traced under the established JEOD_INV
-discipline.
-
-*Rationale:* The invariant catalog is how fidelity knowledge survives
-contributor turnover and redesigns — precisely this spec's purpose, applied at
-the behavioral level.
-*Verification:* `tests/invariant_coverage.rs` bidirectional consistency check.
-*Trace:* [docs/JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md);
-[JEOD-Invariant-Workflow](./JEOD-Invariant-Workflow).
+*RFS-801 (JEOD parity), RFS-802 (staged-update semantics), and RFS-803
+(invariant traceability) were withdrawn on 2026-06-05: each was motivated
+entirely by the JEOD-fidelity obligation, which is already captured and
+enforced elsewhere — Tier 3 cross-validation as definition of done and
+computational independence (CLAUDE.md non-negotiables, CI), and the JEOD
+invariant catalog
+([docs/JEOD_invariants.md](https://github.com/simnaut/astrodyn/blob/main/docs/JEOD_invariants.md),
+consistency-checked by `tests/invariant_coverage.rs`). Per the
+[Specification conventions](./Specification), the IDs remain reserved and are
+not reused. One non-obvious conclusion from RFS-802 (eager-vs-lazy evaluation
+and parity) is preserved as a note in the design-freedoms section below.*
 
 ---
 
@@ -610,8 +577,15 @@ the requirements above may choose freely:
 - Serialization format and encoding (text/binary), beyond what RFS-601/602
   require of the result.
 - API shapes, type-system mechanics, trait design, crate placement.
-- Eager vs lazy evaluation strategy — *within* the observable-semantics bound
-  of RFS-802.
+- Eager vs lazy evaluation strategy. Unconstrained by this spec — but note
+  (June 2026 verification, recorded here so it is not re-litigated from
+  scratch each redesign): while JEOD parity remains the project's definition
+  of done, query-at-actual-epoch (lazy/provider) evaluation changes observable
+  within-step staleness semantics — step-start snapshots consumed across
+  integration sub-stages, scheduled-cadence model refreshes (JEOD_INV PF.06,
+  DM.13) — beyond Tier 3 tolerances. That bound comes from the parity
+  obligation itself, not from a requirement in this spec; if the parity
+  obligation is ever relaxed, this design family reopens.
 - A subscription/activation model (JEOD has one; astrodyn currently updates
   all frames every step). Not a present need; revisit if frame-count scaling
   demands it.
@@ -621,7 +595,7 @@ the requirements above may choose freely:
 ## Current gaps (snapshot, 2026-06)
 
 Non-normative orientation for readers; the requirements above are the durable
-content. As of `0f78ef9`: groups 1xx/2xx/8xx/9xx are largely satisfied by the
+content. As of `0f78ef9`: groups 1xx/2xx/9xx are largely satisfied by the
 existing typed facade + frame tree (epoch association RFS-203 excepted);
 RFS-302 (checked reinterpretation), 4xx (identity), RFS-501 (classification
 breadth), 6xx (exchange — no serialization exists), and 7xx (multi-source,
@@ -631,6 +605,12 @@ design work.
 
 ## Change log
 
+- **2026-06-05** — RFS-801…RFS-803 (group 8xx, JEOD fidelity) withdrawn:
+  motivated entirely by the JEOD-fidelity obligation, which is already
+  captured and enforced via CLAUDE.md non-negotiables, Tier 3 CI, and the
+  JEOD_INV catalog + `invariant_coverage.rs`. RFS-802's eager-vs-lazy
+  conclusion preserved non-normatively under design freedoms. IDs reserved,
+  not reused.
 - **2026-06-05** — Initial issue. RFS-101 … RFS-907. Sources: issue #659, June
   2026 design exploration and verification, JEOD v5.4 source audit, project
   incident history.
