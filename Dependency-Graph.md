@@ -17,6 +17,7 @@ graph TD
     classDef verif fill:#f9d6d6,stroke:#c0392b,color:#000
 
     quantities[astrodyn_quantities]:::foundation
+    frame_doc[astrodyn_frame_doc]:::foundation
 
     math[astrodyn_math]:::physics
     time[astrodyn_time]:::physics
@@ -35,6 +36,9 @@ graph TD
 
     verif_jeod[astrodyn_verif_jeod]:::verif
     verif_parity[astrodyn_verif_parity]:::verif
+
+    %% exchange schema depends on foundation only
+    frame_doc --> quantities
 
     %% physics depends on foundation
     math --> quantities
@@ -67,6 +71,7 @@ graph TD
     astrodyn --> planet
     astrodyn --> quantities
     astrodyn --> time
+    astrodyn -. "feature frame-doc" .-> frame_doc
 
     %% consumers — gateway only
     bevy --> astrodyn
@@ -88,7 +93,13 @@ non-foundation, non-gateway crate reaches the physics layer through
 
 ### Layer semantics ([Three-Layer Architecture](Strategy))
 
-- **Foundation** — `astrodyn_quantities` (typed-quantities phantoms).
+- **Foundation** — `astrodyn_quantities` (typed-quantities phantoms) and
+  `astrodyn_frame_doc` (issue #663: the frame-document exchange schema —
+  document types + serde only, no physics, so an external consumer of a
+  recorded run links the schema and the identity vocabulary, never the
+  physics crates; RFS-602). The gateway re-exports it behind the
+  non-default `frame-doc` feature, keeping the default production graph
+  serde-free.
 - **Physics layer** — pure Rust, zero Bevy dep. Each `astrodyn_*` crate owns
   one slice of the JEOD port (math, frames, gravity, …).
 - **Gateway** — `astrodyn` is the **single API surface**. Every Bevy
@@ -140,6 +151,7 @@ sit behind the gateway and only get pulled in transitively.
 ```text
 astrodyn:
   → astrodyn_atmosphere
+  → astrodyn_frame_doc (optional; feature `frame-doc`)
   → astrodyn_dynamics
   → astrodyn_ephemeris
   → astrodyn_frames
@@ -169,6 +181,9 @@ astrodyn_dynamics:
 
 astrodyn_ephemeris:
   → astrodyn_quantities
+
+astrodyn_frame_doc:
+  → astrodyn_quantities (features = ["serde"])
 
 astrodyn_frames:
   → astrodyn_math
