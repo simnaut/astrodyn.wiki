@@ -95,6 +95,16 @@ Concretely:
   `frame_doc::{export,apply}_frame_document` — the ECS mirror of
   the runner's document IO, pinned bit-exact cross-backend by
   `bevy_parity_frame_doc`.
+- **Cross-source config references are identity-keyed** (#668):
+  `GravityControlsC` / `FrameSwitchesC` / `IntegSourceC` and the
+  derived-state configs carry the source's inertial-frame `FrameUid`
+  — the same control expression that drives the runner — and the
+  consuming systems resolve identities per run from the registered
+  sources' carried `FrameUidC` (a same-tick scan, deliberately *not*
+  `FrameUidIndexR`, which can be stale within the registration
+  tick). `spawn_bevy::<P>(&mut Commands)` therefore needs no source
+  entity table; an unresolvable identity panics at the consuming
+  system naming the uid.
 - **Cross-frame operations expose as Bevy `SystemParam`s** —
   `RelativeFrameState`, `FrameOrigin`. Mission code passes
   `Entity` handles and never sees a `FrameId`, the arena, or any

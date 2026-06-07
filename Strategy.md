@@ -394,6 +394,13 @@ Each vehicle specifies which planets affect it and how. The core type lives in
 `astrodyn_gravity` and uses a generic identifier for the source (string name or index).
 The Bevy layer maps this to `Entity`.
 
+*(Historical sketch — the `SourceId` generic was removed in #668: a
+`GravityControl` now references its source by inertial-frame `FrameUid`
+(`source: FrameUid`), the same value identity in every host; the runner
+resolves uid → source index and the Bevy adapter uid → source entity at
+their own boundaries, and the `BevyGravityControls = GravityControls<Entity>`
+alias below no longer exists.)*
+
 ```rust
 // ── astrodyn_gravity/src/controls.rs (pure Rust) ────────────────────
 
