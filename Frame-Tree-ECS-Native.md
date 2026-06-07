@@ -79,8 +79,22 @@ Concretely:
 - **Frame kind is expressed as marker components**
   (`InertialFrameMarker`, `PlanetFixedFrameMarker`,
   `BodyFrameMarker`, `IntegrationFrameMarker`) — the Bevy idiom
-  for query keying via `With<…>`. Replaces the runtime
-  `RefFrameKind` enum on the arena side.
+  for query keying via `With<…>`. (The arena's legacy 3-variant
+  `RefFrameKind` enum was removed in #664; the arena's runtime
+  taxonomy is the required `FrameUid`'s 8-class `FrameClass`.)
+- **Frame identity is a required component** (#664):
+  every frame entity carries `FrameUidC(FrameUid)` — root, source
+  inertial, and pfix frames type-derived; body frames from the
+  body's config-carried identity (`spawn_bevy` stamps
+  `VehicleConfig.frame_uid`; raw spawns insert
+  `astrodyn::named_body_frame_uid(..)`). `FrameUidIndexR` maps
+  identity → frame entity and rejects duplicates at registration
+  (the ECS analogue of the arena's `register_uid`); `FrameEpochC`
+  carries each frame's time validity, re-stamped at the same sites
+  the runner stamps its nodes. The `frame-doc` feature adds
+  `frame_doc::{export,apply}_frame_document` — the ECS mirror of
+  the runner's document IO, pinned bit-exact cross-backend by
+  `bevy_parity_frame_doc`.
 - **Cross-frame operations expose as Bevy `SystemParam`s** —
   `RelativeFrameState`, `FrameOrigin`. Mission code passes
   `Entity` handles and never sees a `FrameId`, the arena, or any
@@ -209,7 +223,7 @@ in the ECS-native target:
 | `IntegFrameIdC(FrameId)` on body        | **disappears.** The body's integ frame is its frame entity's `ChildOf` parent.       |
 | `RetiredPfixFrameIdC(FrameId)` on source | **becomes** a stashed `Entity` (or just rely on Bevy entity reuse / despawn).       |
 | `RefFrameState { trans, rot }` on node  | **splits across** `FrameTransC` + `FrameRotC` + `FrameAngVelC` on the frame entity. |
-| `FrameNode.kind: RefFrameKind` enum     | **becomes** marker components (`InertialFrameMarker`, `PlanetFixedFrameMarker`,      |
+| `FrameNode.kind: RefFrameKind` enum (removed in #664) | **becomes** marker components (`InertialFrameMarker`, `PlanetFixedFrameMarker`,      |
 |                                         | `BodyFrameMarker`, `IntegrationFrameMarker`).                                        |
 | Arena parent/children vectors           | **become** Bevy 0.18's `ChildOf` / `Children` relationship.                          |
 | Arena `FrameTree::find_by_name`         | **becomes** `Query<Entity, With<Name>>` filtered by the `Name` component.            |

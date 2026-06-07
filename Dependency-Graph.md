@@ -72,6 +72,8 @@ graph TD
     astrodyn --> quantities
     astrodyn --> time
     astrodyn -. "feature frame-doc" .-> frame_doc
+    bevy -. "feature frame-doc" .-> astrodyn
+    runner -. "feature frame-doc" .-> astrodyn
 
     %% consumers — gateway only
     bevy --> astrodyn
@@ -167,7 +169,7 @@ astrodyn_atmosphere:
   ⇢ astrodyn_verif_jeod
 
 astrodyn_bevy:
-  → astrodyn
+  → astrodyn (feature `frame-doc` forwards `astrodyn/frame-doc`)
   ⇢ astrodyn_runner
   ⇢ astrodyn_verif_jeod
 
@@ -222,7 +224,7 @@ astrodyn_planet:
 astrodyn_quantities: (foundation — no workspace deps)
 
 astrodyn_runner:
-  → astrodyn
+  → astrodyn (feature `frame-doc` forwards `astrodyn/frame-doc`)
 
 astrodyn_time:
   → astrodyn_quantities

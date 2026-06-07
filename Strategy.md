@@ -313,6 +313,10 @@ pub enum RefFrameKind {
 }
 ```
 
+*(Historical sketch — `RefFrameInfo`/`RefFrameKind` were removed in #664;
+every frame node now carries a required `FrameUid` whose `FrameClass` is
+the runtime taxonomy.)*
+
 ```rust
 // ── crates/astrodyn_bevy/src/components/frame_tree.rs ───────────────
 
